@@ -1,4 +1,7 @@
 name: yellowback tests
+# A scheduled run's title names its cron, so the `changes` job can see whether this commit already had a
+# green run of the same schedule (other events keep GitHub's default title).
+run-name: ${{ github.event_name == 'schedule' && format('yellowback tests (schedule {0})', github.event.schedule) || '' }}
 
 # Fork-local CI for Ycash Yellowback (YED). Upstream Ycash runs no tests in CI (book.yml only).
 #
@@ -51,8 +54,10 @@ on:
       - feature/yellowback-price-attest
   pull_request:
     branches: *node-line-branches
+  # upgrade/vault is weekly (lead architect, 2026-12-02): the nightly tier on Sunday 03:00, the
+  # weekly fuzz tier at 04:00. A commit that already had a green scheduled run of a tier skips it.
   schedule:
-    - cron: '0 3 * * *'
+    - cron: '0 3 * * 0'
     - cron: '0 4 * * 0'
   workflow_dispatch:
     inputs:
@@ -66,10 +71,10 @@ permissions:
   contents: read
 
 concurrency:
-  # A newer push or PR update cancels the older run of the same ref; scheduled and dispatched runs are
-  # never cancelled (their group is the run itself).
-  group: yellowback-tests-${{ (github.event_name == 'push' || github.event_name == 'pull_request') && github.ref || github.run_id }}
-  cancel-in-progress: true
+  # A newer push to a pull request cancels its older run. Pushes to the integration branch queue and are
+  # never cancelled mid-run; scheduled and dispatched runs are their own group.
+  group: yellowback-tests-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.event_name == 'push' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   # The branches a scheduled run fans out to (schedule-fanout). Same set as the push list above.
@@ -182,8 +187,46 @@ env:
 jobs:
   # ── push tier ────────────────────────────────────────────────────────────────────────────────────
 
+  # One cheap job decides what runs. On a pull request whose every changed path is docs-only (doc/, a
+  # *.md file, COPYING, INSTALL) the build, sidecars and agent jobs (and those needing them) skip; any
+  # other path, consensus code included, runs the full push tier. On a scheduled run, `scheduled` is
+  # false when this commit already had a green run of the same cron (one API read, no waiting).
+  changes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: read
+    outputs:
+      heavy: ${{ steps.c.outputs.heavy }}
+      scheduled: ${{ steps.c.outputs.scheduled }}
+    steps:
+      - id: c
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          CRON: ${{ github.event.schedule }}
+          DOCS_ONLY_PATHS: '^(doc/.*|.*\.md|COPYING|INSTALL|contrib/debian/copyright)$'
+        run: |
+          heavy=true; scheduled=true
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files" -q '.[].filename')
+            printf '%s\n' "$files"
+            if [ -n "$files" ] && ! printf '%s\n' "$files" | grep -qvE "$DOCS_ONLY_PATHS"; then
+              heavy=false; echo "docs-only change: the build and test jobs are skipped"
+            fi
+          fi
+          if [ "$GITHUB_EVENT_NAME" = schedule ]; then
+            n=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/yellowback-tests.yml/runs?head_sha=$GITHUB_SHA&status=success&event=schedule&per_page=50" \
+              -q "[.workflow_runs[] | select(.display_title == \"yellowback tests (schedule $CRON)\")] | length")
+            if [ "${n:-0}" -gt 0 ]; then scheduled=false; echo "$GITHUB_SHA already had a green '$CRON' run: skipped"; fi
+          fi
+          echo "heavy=$heavy" >> "$GITHUB_OUTPUT"; echo "scheduled=$scheduled" >> "$GITHUB_OUTPUT"
+
   build:
-    if: github.event_name == 'push' || github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && (inputs.tier == 'all' || inputs.tier == 'push'))
+    needs: changes
+    if: needs.changes.outputs.heavy == 'true' && (github.event_name == 'push' || github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && (inputs.tier == 'all' || inputs.tier == 'push')))
     runs-on: ubuntu-22.04
     timeout-minutes: 90
     env:
@@ -281,7 +324,8 @@ jobs:
 
   sidecars:
     # yolo and chain-viz, built once per pinned commit and kept in the cache as binaries.
-    if: github.event_name == 'push' || github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && (inputs.tier == 'all' || inputs.tier == 'push'))
+    needs: changes
+    if: needs.changes.outputs.heavy == 'true' && (github.event_name == 'push' || github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && (inputs.tier == 'all' || inputs.tier == 'push')))
     runs-on: ubuntu-22.04
     timeout-minutes: 30
     steps:
@@ -579,7 +623,8 @@ jobs:
   # rust-toolchain.toml pins, never by depends; its own lock. Also proves fixtures/expected.json is still
   # what the Python aggregator (the reference) computes.
   agent:
-    if: github.event_name == 'push' || github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && (inputs.tier == 'all' || inputs.tier == 'push'))
+    needs: changes
+    if: needs.changes.outputs.heavy == 'true' && (github.event_name == 'push' || github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && (inputs.tier == 'all' || inputs.tier == 'push')))
     runs-on: ubuntu-22.04
     timeout-minutes: 40
     defaults:
@@ -1019,7 +1064,8 @@ jobs:
   # ── nightly tier ─────────────────────────────────────────────────────────────────────────────────
 
   nightly:
-    if: (github.event_name == 'schedule' && github.event.schedule == '0 3 * * *') || (github.event_name == 'workflow_dispatch' && (inputs.tier == 'all' || inputs.tier == 'nightly'))
+    needs: changes
+    if: (github.event_name == 'schedule' && github.event.schedule == '0 3 * * 0' && needs.changes.outputs.scheduled == 'true') || (github.event_name == 'workflow_dispatch' && (inputs.tier == 'all' || inputs.tier == 'nightly'))
     runs-on: ubuntu-22.04
     timeout-minutes: 600
     permissions:
@@ -1289,7 +1335,8 @@ jobs:
   # qa/yellowback-coverage-floor.sh. Nightly; never block; open an issue on failure. No ccache: their
   # flags differ from the push build's, so its cache would only cost space.
   lockorder:
-    if: (github.event_name == 'schedule' && github.event.schedule == '0 3 * * *') || (github.event_name == 'workflow_dispatch' && (inputs.tier == 'all' || inputs.tier == 'nightly'))
+    needs: changes
+    if: (github.event_name == 'schedule' && github.event.schedule == '0 3 * * 0' && needs.changes.outputs.scheduled == 'true') || (github.event_name == 'workflow_dispatch' && (inputs.tier == 'all' || inputs.tier == 'nightly'))
     runs-on: ubuntu-22.04
     timeout-minutes: 600
     permissions:
@@ -1379,7 +1426,8 @@ jobs:
             --body "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" || true
 
   sanitizers:
-    if: (github.event_name == 'schedule' && github.event.schedule == '0 3 * * *') || (github.event_name == 'workflow_dispatch' && (inputs.tier == 'all' || inputs.tier == 'nightly'))
+    needs: changes
+    if: (github.event_name == 'schedule' && github.event.schedule == '0 3 * * 0' && needs.changes.outputs.scheduled == 'true') || (github.event_name == 'workflow_dispatch' && (inputs.tier == 'all' || inputs.tier == 'nightly'))
     runs-on: ubuntu-22.04
     timeout-minutes: 600
     permissions:
@@ -1469,7 +1517,8 @@ jobs:
             --body "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" || true
 
   coverage:
-    if: (github.event_name == 'schedule' && github.event.schedule == '0 3 * * *') || (github.event_name == 'workflow_dispatch' && (inputs.tier == 'all' || inputs.tier == 'nightly'))
+    needs: changes
+    if: (github.event_name == 'schedule' && github.event.schedule == '0 3 * * 0' && needs.changes.outputs.scheduled == 'true') || (github.event_name == 'workflow_dispatch' && (inputs.tier == 'all' || inputs.tier == 'nightly'))
     runs-on: ubuntu-22.04
     timeout-minutes: 600
     permissions:
@@ -1590,7 +1639,8 @@ jobs:
   # or exited non-zero.
 
   weekly-fuzz-list:
-    if: (github.event_name == 'schedule' && github.event.schedule == '0 4 * * 0') || (github.event_name == 'workflow_dispatch' && inputs.tier == 'weekly')
+    needs: changes
+    if: (github.event_name == 'schedule' && github.event.schedule == '0 4 * * 0' && needs.changes.outputs.scheduled == 'true') || (github.event_name == 'workflow_dispatch' && inputs.tier == 'weekly')
     runs-on: ubuntu-22.04
     timeout-minutes: 5
     outputs:
