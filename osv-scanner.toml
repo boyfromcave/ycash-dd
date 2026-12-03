@@ -107,3 +107,8 @@ reason = "pin-utils 0.1.0 unmaintained notice (repository archived 2026-10-01), 
 id = "RUSTSEC-2026-0543"
 ignoreUntil = 2027-02-15T00:00:00Z
 reason = "chrono unmaintained notice (informational: unmaintained, no vulnerability, no fixed version), accepted by the Yellowback lead architect 2026-11-18. Cargo.lock (chrono 0.4.20): reached only through tracing-appender 0.1.2 and tracing-subscriber 0.2's chrono feature, for log timestamps; this is the frozen v4.5.0 dependency graph, and the alternatives (tracing-subscriber 0.3 with time) need a far newer rustc than this line's 1.51. Leaves with the librustzcash/tracing upgrade. contrib/yellowback/attest/Cargo.lock (chrono 0.4.45): reached only through wmi <- netwatch <- iroh, compiled on Windows only; the attestor agent is not built for Windows, and its deny.toml targets do not include it. Leaves when netwatch drops wmi, at an iroh bump. Triaged 2026-11-17."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0620"
+ignoreUntil = 2027-03-01T00:00:00Z
+reason = "curve25519-dalek 3.0.2 (root Cargo.lock): AVX-512 backend scalar multiplication bug. This line builds it without the simd_backend feature, so the AVX-512 code is not compiled. Accepted by the Yellowback lead architect 2026-12-03; remove once a patched release exists on its line."
