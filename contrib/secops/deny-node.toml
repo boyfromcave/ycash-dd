@@ -15,6 +15,7 @@ targets = ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu", "x86_64-appl
 version = 2
 yanked = "warn"
 ignore = [
+    { id = "RUSTSEC-2026-0620", reason = "curve25519-dalek 3.0.2 (root Cargo.lock): AVX-512 backend scalar multiplication bug. This line builds it without the simd_backend feature, so the AVX-512 code is not compiled. Accepted by the Yellowback lead architect 2026-12-03; remove once a patched release exists on its line." },
     { id = "RUSTSEC-2021-0060", reason = "Unmaintained/renamed-crate notice, no vulnerability. Pulled in by the v4.5.0 librustzcash graph (src/rust, Cargo.lock); it leaves with the next librustzcash upgrade of this line, which is a node-dependency change of its own, not a lockfile bump." },
     { id = "RUSTSEC-2021-0059", reason = "Unmaintained/renamed-crate notice, no vulnerability. Pulled in by the v4.5.0 librustzcash graph (src/rust, Cargo.lock); it leaves with the next librustzcash upgrade of this line, which is a node-dependency change of its own, not a lockfile bump." },
     { id = "RUSTSEC-2021-0064", reason = "Unmaintained/renamed-crate notice, no vulnerability. Pulled in by the v4.5.0 librustzcash graph (src/rust, Cargo.lock); it leaves with the next librustzcash upgrade of this line, which is a node-dependency change of its own, not a lockfile bump." },

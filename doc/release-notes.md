@@ -4,6 +4,17 @@ release-notes at release time)
 Notable changes
 ===============
 
+Changes in 6.24.0-beta6 (ycash-dd tag `vault-params/v6.24.0-beta6`)
+-------------------------------------------------------------------
+
+This tag pairs with ycashd 6.24.0-beta6, the Yugen line of ycash6 (Yugen bundling). This node line
+does not implement Yugen and carries the same Vault parameters and rules; there is no vault-line
+consensus change.
+
+- **Release guard: `vault-params/v6.24.*` is accepted** as the pairing tag of ycash6's Yugen line
+  (6.23.x until beta5), with the same stage rules as 6.22.x, compared with ycash6 `v<version>` when
+  it exists, else `upgrade/yugen`.
+
 Changes in 6.23.0-beta4 (ycash-dd tag `vault-params/v6.23.0-beta4`)
 -------------------------------------------------------------------
 

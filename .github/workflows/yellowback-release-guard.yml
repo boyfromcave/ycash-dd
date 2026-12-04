@@ -7,7 +7,7 @@
 # candidate or a final release), or when they differ from ycash6. Nothing here builds or publishes.
 #
 # The release itself is cut on ycash6; the procedure is doc/yellowback-release.md there.
-# This workflow refuses a vault-params/v6.22.* tag unless the rules of the tag's stage hold
+# This workflow refuses a vault-params/v6.22.* (or Yugen-line v6.23.*/v6.24.*) tag unless the rules of the tag's stage hold
 # (qa/yellowback-release-heights.sh --release-version: a beta needs none of the release
 # parameters, only the invariants, R8's branch IDs among them, and from 6.22.0-beta3 on R9 (the
 # fast testnet's YDF mandate end set, not the provisional 600,000); an rc R3-R6, the testnet's R7,
@@ -62,14 +62,14 @@ jobs:
               ver="$RELEASE_VERSION"
             fi
             # The version names the stage; the guard below refuses anything that is not a 6.22.x
-            # or 6.23.x release version before any ref is built from it, or the value is echoed.
+            # 6.23.x or 6.24.x release version before any ref is built from it, or the value is echoed.
             python3 qa/yellowback-vault-params.py stage "$ver" >/dev/null || {
-              echo "refusing to release: the version is not a release version (vault-params/v6.22.N[-rcM|-betaM] or v6.23.N[-rcM|-betaM])"
+              echo "refusing to release: the version is not a release version (vault-params/v6.22.N[-rcM|-betaM], v6.23.N[-rcM|-betaM] or v6.24.N[-rcM|-betaM])"
               exit 1
             }
-            # 6.22.x pairs with ycash6 upgrade/vault; 6.23.x with its Yugen line, upgrade/yugen.
+            # 6.22.x pairs with ycash6 upgrade/vault; 6.23.x and 6.24.x with its Yugen line, upgrade/yugen.
             branch=upgrade/vault
-            case "$ver" in 6.23.*) branch=upgrade/yugen ;; esac
+            case "$ver" in 6.23.*|6.24.*) branch=upgrade/yugen ;; esac
             [ "${GITHUB_REF_TYPE}" = tag ] || echo "proving run: $(git rev-parse HEAD) checked as the tag vault-params/v${ver} would be"
             set +e
             git ls-remote --exit-code --tags "$url" "refs/tags/v${ver}"
