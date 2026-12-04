@@ -72,9 +72,9 @@ if [ -n "$relver" ]; then
   fi
   case "$found" in
     "6.22 "*) ;;
-    "6.23 "*) ;;   # ycash-dd only: the pairing tag of ycash6's Yugen line (6.23.x, ruling 18)
+    "6.23 "*|"6.24 "*) ;;   # ycash-dd only: the pairing tag of ycash6's Yugen line (6.23.x to beta5, 6.24.x from beta6; ruling 18)
     *)
-      echo "refusing to release: version $relver is not 6.22.x (the vault release line) or 6.23.x (the Yugen line's pairing) ($where)"
+      echo "refusing to release: version $relver is not 6.22.x (the vault release line) or 6.23.x/6.24.x (the Yugen line's pairing) ($where)"
       exit 1
       ;;
   esac
