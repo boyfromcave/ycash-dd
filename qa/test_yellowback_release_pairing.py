@@ -52,11 +52,15 @@ class YugenPairing(unittest.TestCase):
         code, out = rh.run(["--root", root, "--release-version", "6.23.0-beta4"])
         self.assertEqual(code, 0, out)
 
+    def test_the_beta6_line_is_accepted(self):
+        code, out = rh.run(["--warn", "--release-version", "6.24.0-beta6"])
+        self.assertNotIn("is not 6.22.x", out)
+
     def test_other_lines_are_still_refused(self):
-        for version in ("6.21.4-rc1", "6.24.0-beta1"):
+        for version in ("6.21.4-rc1", "6.25.0-beta1"):
             code, out = rh.run(["--warn", "--release-version", version])
             self.assertEqual(code, 1, out)
-            self.assertIn("is not 6.22.x (the vault release line) or 6.23.x", out)
+            self.assertIn("is not 6.22.x (the vault release line) or 6.23.x/6.24.x", out)
 
 
 if __name__ == "__main__":
