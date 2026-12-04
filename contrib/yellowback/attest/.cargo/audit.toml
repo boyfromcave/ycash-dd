@@ -1,0 +1,7 @@
+# cargo audit (yellowback-tests "agent" job). Mirrors deny.toml's recorded exceptions.
+[advisories]
+ignore = [
+    # curve25519-dalek AVX-512 scalar-multiplication bug: the AVX-512 backend is not compiled
+    # (it needs the nightly-only cfg); accepted on all lines by the lead architect 2026-12-03.
+    "RUSTSEC-2026-0620",
+]
