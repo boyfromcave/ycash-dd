@@ -4,6 +4,17 @@ release-notes at release time)
 Notable changes
 ===============
 
+Changes in 6.24.1-beta6 (ycash-dd tag `vault-params/v6.24.1-beta6`)
+-------------------------------------------------------------------
+
+This tag pairs with ycashd 6.24.1-beta6, the point release of ycash6's Yugen line (the Yugen proof
+storage fix). This node line does not implement Yugen and carries the same Vault parameters and
+rules as at `vault-params/v6.24.0-beta6`; there is no consensus change and no database format change.
+
+- **`ycash-bootstrap` reads state bundle v4** (#233, shared with ycash6): `ycash-state/4` is v3 plus
+  the Yugen proof store `<network>/yugen/proofs/`, which the reader extracts for ycash6 only. A
+  ycash-dd node still does not start from a state bundle; it syncs from peers.
+
 Changes in 6.24.0-beta6 (ycash-dd tag `vault-params/v6.24.0-beta6`)
 -------------------------------------------------------------------
 
