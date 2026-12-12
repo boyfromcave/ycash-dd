@@ -711,6 +711,27 @@ leg_cross_line() {
     echo "NOT CHECKED: no other node line (set YB_OTHER_LINE_REF, or YB_OTHER_LINE_DIR + YB_OTHER_LINE_REV, or check it out at the sibling path)"
     in_ci && return 1; [ "$require_cross_line" = 0 ] || { echo "--require-cross-line: NOT CHECKED is a failure"; return 1; }; return 0
   fi
+  # ycash6's Yugen line (decision Y-18): ycash-dd never carries Yugen, so a ycash6 tree that does is compared as
+  # it is without Yugen, the way ycash6's own cross-line leg compares itself with this line. Its
+  # qa/yugen/cross-line-delta.patch (every Yugen edit to a manifest path, and nothing else) is reverse-applied
+  # to that revision in a scratch index (no checkout, nothing written to the other repository's branches) and the
+  # checks below read the resulting tree. ycash6's upgrade/pqready is cut from its Yugen line, so this is the
+  # comparison upgrade/pqready gets; a ycash6 revision without the patch (its upgrade/vault) is read as it is.
+  local odir=${YB_OTHER_LINE_DIR:-.} orev=${YB_OTHER_LINE_REF:-${YB_OTHER_LINE_REV:-}}
+  [ -n "${YB_OTHER_LINE_REF:-}" ] && odir=.
+  if git -C "$odir" cat-file -e "$orev:qa/yugen/cross-line-delta.patch" 2>/dev/null; then
+    local ytmp ytree=
+    ytmp=$(mktemp -d)
+    if git -C "$odir" show "$orev:qa/yugen/cross-line-delta.patch" > "$ytmp/delta.patch" \
+       && GIT_INDEX_FILE="$ytmp/index" git -C "$odir" read-tree "$orev" \
+       && GIT_INDEX_FILE="$ytmp/index" git -C "$odir" apply --cached -R "$ytmp/delta.patch"; then
+      ytree=$(GIT_INDEX_FILE="$ytmp/index" git -C "$odir" write-tree) || ytree=
+    fi
+    rm -rf "$ytmp"
+    [ -n "$ytree" ] || { echo "  error: the other line's qa/yugen/cross-line-delta.patch does not reverse-apply to $orev"; return 1; }
+    echo "other line is ycash6's Yugen line: compared with its qa/yugen/cross-line-delta.patch reverted (tree $(git -C "$odir" rev-parse --short "$ytree"))"
+    if [ -n "${YB_OTHER_LINE_REF:-}" ]; then YB_OTHER_LINE_REF=$ytree; else YB_OTHER_LINE_REV=$ytree; fi
+  fi
   local rc=0
   # Vectors, qa goldens, pqkey, the spec and the three overlay trees (audit W3-P-2).
   # The manifest is the list; this leg has no path list of its own.

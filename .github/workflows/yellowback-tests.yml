@@ -550,8 +550,10 @@ jobs:
           # change together). A missing branch keeps the upgrade/vault comparison above, and so does a
           # stale one (beta2 list item 63: the head of an already merged pull request, or a branch that adds
           # nothing to upgrade/vault); qa/yellowback-other-line-branch.py decides and prints why.
-          if [ "$other" = upgrade/vault ] && [ -n "$HEAD_REF" ]; then
-            other=$(python3 qa/yellowback-other-line-branch.py --repo "$OTHER_LINE_REPO" --branch "$HEAD_REF")
+          # The same holds for a pull request into upgrade/pqready: the pair (this line's and ycash6's) lands
+          # together, and neither line's upgrade/pqready has the change before its own half merges.
+          if { [ "$other" = upgrade/vault ] || [ "$other" = upgrade/pqready ]; } && [ -n "$HEAD_REF" ]; then
+            other=$(python3 qa/yellowback-other-line-branch.py --repo "$OTHER_LINE_REPO" --branch "$HEAD_REF" --base "$other")
           fi
           echo "mode=$m" >> "$GITHUB_OUTPUT"; echo "other=$other" >> "$GITHUB_OUTPUT"
           echo "audit mode $m (ref $REF, other $other)"

@@ -179,6 +179,12 @@ In CI (`.github/workflows/yellowback-tests.yml`, the push tier's functional shar
 `YELLOWBACK_PQREADY_GAP1` and `YELLOWBACK_PQREADY_ONLY` entries, run by the last shard. All six are
 registered in `qa/pull-tester/rpc-tests.py`, and `qa/yellowback-audit.sh` checks the wiring.
 
+The cross-line leg of `qa/yellowback-audit.sh` compares `upgrade/pqready` with ycash6's branch of
+the same name. That branch is cut from ycash6's Yugen line, which this line never carries, so the
+leg reads it with ycash6's `qa/yugen/cross-line-delta.patch` reverted, as ycash6's own leg reads
+itself. A pull request into `upgrade/pqready` compares with the other line's branch of the pull
+request's own name while that one is open (the pair lands together), else with its `upgrade/pqready`.
+
 Not tested: a sync of the fast testnet through 510,400 with this binary; a restart under a changed
 PQREADY height without `-reindex` (the rewind path); the two lines' binaries on one two-epoch chain.
 The start-up refusal of a compiled schedule with a Vault height and no PQREADY height cannot be
