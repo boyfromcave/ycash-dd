@@ -123,6 +123,8 @@ BASE_SCRIPTS= [
     # other with gaps 10 and 1.
     'vault_pq_reorg.py --pqready-only',
     'pqready_same_height.py',
+    # The recorded chain of a ycashd from before the split (golden/pqready_presplit_chain.json.gz), replayed.
+    'pqready_presplit_chain.py',
     'pqready_then_vault.py',
     'pqready_then_vault.py --gap=1',
     # Reorgs across both boundaries, a vault-shaped and an intent-shaped output made before Vault, -reindex.

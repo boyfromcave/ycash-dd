@@ -21,7 +21,8 @@ That is the schedule of every chain mined before the split, the fast testnet's a
 4. A post-quantum spend signed for the PQREADY ID is refused, and one signed for Canopy is
    diagnosed as a signature for the previous epoch (the walk passes over the slot that shares
    Vault's height).
-5. Schedules the node refuses at start-up.
+5. Schedules the node refuses at start-up, and ``-nuparams=50515231:-1`` beside a Vault height (PQREADY
+   is implied, not switched off).
 
     BITCOIND=<ycashd> python qa/rpc-tests/pqready_same_height.py --portseed=<n>
 """
@@ -35,12 +36,16 @@ from test_framework.util import (
     nuparams, start_node, start_nodes, stop_node,
 )
 from test_framework import pq
+from test_framework import presplit_chain
 from test_framework import vault as v
 from test_framework.vault_harness import ACTIVATION, COIN, FEE, OWNER
 from test_framework.yellowback_util import YCASH_CANOPY_BRANCH_ID, YCASH_UPGRADE_ARGS
 from vault_pq import VaultPQTest
 
 BASE = os.environ.get('PQREADY_BASE_YCASHD')
+# With PQREADY_BASE_YCASHD: write the chain of step 1 as the fixture pqready_presplit_chain.py replays
+# (test_framework/presplit_chain.py; PQREADY_BASE_COMMIT names the commit the old binary was built from).
+RECORD = os.environ.get('PQREADY_RECORD_CHAIN')
 PQ, VAULT, CANOPY = '%08x' % PQREADY_BRANCH_ID, '%08x' % VAULT_BRANCH_ID, '%08x' % YCASH_CANOPY_BRANCH_ID
 YUGEN_BRANCH_ID = 0x59474E30
 
@@ -94,6 +99,10 @@ class PQReadySameHeightTest(VaultPQTest):
         utxo = self.node.gettxoutsetinfo()['hash_serialized']
         assert len(vaults) >= 2 and len(sets) == 1
         print('   tip %d %s, %d vault(s), %d set(s)' % (tip, hashes[-1], len(vaults), len(sets)))
+        if RECORD:
+            assert BASE, 'PQREADY_RECORD_CHAIN needs PQREADY_BASE_YCASHD: the recorded chain is a pre-split binary\'s'
+            presplit_chain.record(RECORD, self.node, self.node_args(0), ACTIVATION, os.environ.get('PQREADY_BASE_COMMIT', ''))
+            print('   recorded to %s' % RECORD)
 
         print('2. both nodes restarted with PQREADY and Vault both at %d, -reindex' % ACTIVATION)
         for i in (1, 0):
@@ -163,6 +172,18 @@ class PQReadySameHeightTest(VaultPQTest):
                  'is Yugen, which this node does not implement')]:
             assert_start_raises_init_error(1, self.options.tmpdir, args, msg)
             print('    ok   refused: %s' % msg)
+        # A PQREADY height of -1 is "no height" (the stock way to leave an upgrade off), so beside a Vault
+        # height it does not give Vault without PQREADY: PQREADY is implied at Vault's height, and the node
+        # loads the chain it had.
+        self.nodes[1] = start_node(1, self.options.tmpdir,
+                                   ycash + [nuparams(VAULT_BRANCH_ID, ACTIVATION), nuparams(PQREADY_BRANCH_ID, -1)])
+        off = self.nodes[1].getblockchaininfo()
+        assert_equal(off['upgrades'][PQ]['activationheight'], ACTIVATION)
+        assert_equal(off['upgrades'][PQ]['status'], 'active')
+        assert_equal(off['consensus'], {'chaintip': VAULT, 'nextblock': VAULT})
+        assert_equal(self.nodes[1].getbestblockhash(), self.nodes[0].getbestblockhash())
+        print('    ok   -nuparams=%s:-1 beside a Vault height: PQREADY implied at %d' % (PQ, ACTIVATION))
+        stop_node(self.nodes[1], 1)
         self.nodes[1] = start_node(1, self.options.tmpdir, self.node_args(1))
         connect_nodes_bi(self.nodes, 0, 1)
         self.sync_all()
