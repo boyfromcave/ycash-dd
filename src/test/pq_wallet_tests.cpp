@@ -121,7 +121,7 @@ CMutableTransaction SpendTx(const CScript& to, CAmount value)
     return mtx;
 }
 
-const unsigned int VAULT_FLAGS = STANDARD_SCRIPT_VERIFY_FLAGS | SCRIPT_VERIFY_CHECKSEQUENCEVERIFY | SCRIPT_VERIFY_VAULT;
+const unsigned int VAULT_FLAGS = STANDARD_SCRIPT_VERIFY_FLAGS | SCRIPT_VERIFY_CHECKSEQUENCEVERIFY | SCRIPT_VERIFY_VAULT | SCRIPT_VERIFY_PQ;
 
 uint32_t VaultBranch() { return NetworkUpgradeInfo[Consensus::UPGRADE_VAULT].nBranchId; }
 

@@ -200,3 +200,123 @@ TEST_F(UpgradesTest, NextActivationHeight) {
     EXPECT_EQ(NextActivationHeight(nActivationHeight + 1, params), std::nullopt);
     EXPECT_EQ(NextActivationHeight(1000000, params), std::nullopt);
 }
+
+// PQREADY: the upgrade slot directly before Vault that carries the post-quantum transparent signatures.
+TEST(PQReadyUpgrade, SlotOrderAndBranchIds) {
+    EXPECT_EQ(Consensus::UPGRADE_PQREADY, Consensus::UPGRADE_SHADOW + 1);
+    EXPECT_EQ(Consensus::UPGRADE_VAULT, Consensus::UPGRADE_PQREADY + 1);
+    EXPECT_EQ(Consensus::UPGRADE_ZFUTURE, Consensus::UPGRADE_VAULT + 1);   // this line carries no Yugen slot
+    EXPECT_EQ(NetworkUpgradeInfo[Consensus::UPGRADE_PQREADY].nBranchId, PQREADY_BRANCH_ID);
+    EXPECT_EQ(PQREADY_BRANCH_ID, 0x50515231u);
+    EXPECT_EQ(NetworkUpgradeInfo[Consensus::UPGRADE_PQREADY].strName, "PQReady");
+    EXPECT_TRUE(IsConsensusBranchId(PQREADY_BRANCH_ID));
+    // No other slot, no shadow-fork ID, no Zcash ID for a renumbered upgrade, and neither proposed NU7 value.
+    for (uint32_t id : {PQREADY_BRANCH_ID, SLOW_PQREADY_BRANCH_ID}) {
+        for (int idx = Consensus::BASE_SPROUT; idx < Consensus::MAX_NETWORK_UPGRADES; idx++) {
+            if (idx != Consensus::UPGRADE_PQREADY) {
+                EXPECT_NE(NetworkUpgradeInfo[idx].nBranchId, id) << idx;
+            }
+        }
+        for (uint32_t other : {SLOW_SHADOW_BRANCH_ID, SLOW_VAULT_BRANCH_ID, LEGACY_SHADOW_BRANCH_ID,
+                               0x2bb40e60u, 0xf5b9230bu, 0xe9ff75a6u, 0xc2d6d0b4u, 0x77190ad8u, 0x77190ad9u}) {
+            EXPECT_NE(id, other);
+        }
+    }
+    EXPECT_NE(PQREADY_BRANCH_ID, SLOW_PQREADY_BRANCH_ID);
+
+    // Heights: none on mainnet, regtest, slow or legacy; the fast testnet has the recorded Vault height.
+    // slow signs under its own ID.
+    for (auto [net, profile] : std::vector<std::pair<std::string, std::string>>{
+             {CBaseChainParams::MAIN, ""}, {CBaseChainParams::TESTNET, CBaseChainParams::TESTNET_SLOW},
+             {CBaseChainParams::TESTNET, CBaseChainParams::TESTNET_LEGACY}, {CBaseChainParams::REGTEST, ""}}) {
+        if (!profile.empty()) SelectTestnetProfile(profile);
+        SelectParams(net);
+        const auto& params = Params().GetConsensus();
+        EXPECT_EQ(params.vUpgrades[Consensus::UPGRADE_PQREADY].nActivationHeight,
+                  Consensus::NetworkUpgrade::NO_ACTIVATION_HEIGHT) << net << " " << profile;
+        EXPECT_EQ(params.vUpgrades[Consensus::UPGRADE_PQREADY].nProtocolVersion, 270200) << net << " " << profile;
+        EXPECT_EQ(NetworkBranchId(Consensus::UPGRADE_PQREADY, params),
+                  profile == CBaseChainParams::TESTNET_SLOW ? SLOW_PQREADY_BRANCH_ID : PQREADY_BRANCH_ID) << net << " " << profile;
+    }
+    SelectTestnetProfile(CBaseChainParams::TESTNET_FAST);
+    SelectParams(CBaseChainParams::TESTNET);
+    {
+        const auto& fast = Params().GetConsensus();
+        EXPECT_EQ(fast.vUpgrades[Consensus::UPGRADE_PQREADY].nActivationHeight, 510400);
+        EXPECT_EQ(fast.vUpgrades[Consensus::UPGRADE_VAULT].nActivationHeight, 510400);
+        // One height: the epoch is Vault's from the first block, and PQREADY's ID is in force at no height.
+        EXPECT_EQ(CurrentEpochBranchId(510399, fast), NetworkUpgradeInfo[Consensus::UPGRADE_CANOPY].nBranchId);
+        EXPECT_EQ(CurrentEpochBranchId(510400, fast), 0x6d5b7a31u);
+        EXPECT_EQ(CurrentEpochBranchId(513488, fast), 0x6d5b7a31u);   // no Yugen on this line
+        EXPECT_EQ(PrevEpochBranchId(0x6d5b7a31, fast), NetworkUpgradeInfo[Consensus::UPGRADE_CANOPY].nBranchId);
+        EXPECT_TRUE(fast.NetworkUpgradeActive(510400, Consensus::UPGRADE_PQREADY));
+        EXPECT_FALSE(fast.NetworkUpgradeActive(510399, Consensus::UPGRADE_PQREADY));
+    }
+    SelectParams(CBaseChainParams::REGTEST);
+}
+
+TEST(PQReadyUpgrade, EpochAndPrevEpochWalk) {
+    SelectParams(CBaseChainParams::REGTEST);
+    const uint32_t CANOPY = NetworkUpgradeInfo[Consensus::UPGRADE_CANOPY].nBranchId;
+    const uint32_t VAULT = 0x6d5b7a31;
+    auto schedule = [](int pq, int vault) {
+        Consensus::Params p = Params().GetConsensus();
+        for (auto idx : {Consensus::UPGRADE_OVERWINTER, Consensus::UPGRADE_SAPLING, Consensus::UPGRADE_YCASH,
+                         Consensus::UPGRADE_BLOSSOM, Consensus::UPGRADE_HEARTWOOD, Consensus::UPGRADE_CANOPY}) {
+            p.vUpgrades[idx].nActivationHeight = 1;
+        }
+        p.vUpgrades[Consensus::UPGRADE_PQREADY].nActivationHeight = pq;
+        p.vUpgrades[Consensus::UPGRADE_VAULT].nActivationHeight = vault;
+        return p;
+    };
+    const int NONE = Consensus::NetworkUpgrade::NO_ACTIVATION_HEIGHT;
+
+    // One after the other, with gaps 1 and 10: each epoch has its own ID, and the previous epoch of each is
+    // its neighbour (NU5 and Shadow, which have no height, are passed over).
+    for (int gap : {1, 10}) {
+        const Consensus::Params p = schedule(100, 100 + gap);
+        EXPECT_EQ(CurrentEpochBranchId(99, p), CANOPY);
+        EXPECT_EQ(CurrentEpoch(100, p), Consensus::UPGRADE_PQREADY);
+        EXPECT_EQ(CurrentEpochBranchId(100, p), PQREADY_BRANCH_ID);
+        EXPECT_EQ(CurrentEpochBranchId(100 + gap - 1, p), PQREADY_BRANCH_ID);
+        EXPECT_EQ(CurrentEpochBranchId(100 + gap, p), VAULT);
+        EXPECT_EQ(CurrentEpochBranchId(299, p), VAULT);
+        EXPECT_EQ(PrevEpochBranchId(PQREADY_BRANCH_ID, p), CANOPY);
+        EXPECT_EQ(PrevEpochBranchId(VAULT, p), PQREADY_BRANCH_ID);
+        EXPECT_TRUE(IsActivationHeight(100, p, Consensus::UPGRADE_PQREADY));
+        EXPECT_EQ(NextActivationHeight(99, p), 100);
+        EXPECT_EQ(NextActivationHeight(100, p), 100 + gap);
+    }
+    // One height for both: the epoch is Vault's, the PQREADY ID is in force at no height, and Vault's
+    // previous epoch is Canopy (a Canopy-signed transaction at the boundary is old-consensus-branch-id).
+    {
+        const Consensus::Params p = schedule(100, 100);
+        EXPECT_EQ(CurrentEpochBranchId(99, p), CANOPY);
+        EXPECT_EQ(CurrentEpoch(100, p), Consensus::UPGRADE_VAULT);
+        for (int h = 0; h < 400; h++) {
+            EXPECT_NE(CurrentEpochBranchId(h, p), PQREADY_BRANCH_ID) << h;
+        }
+        EXPECT_EQ(PrevEpochBranchId(VAULT, p), CANOPY);
+        EXPECT_TRUE(p.NetworkUpgradeActive(100, Consensus::UPGRADE_PQREADY));
+        EXPECT_TRUE(p.NetworkUpgradeActive(100, Consensus::UPGRADE_VAULT));
+    }
+    // PQREADY alone.
+    {
+        const Consensus::Params p = schedule(100, NONE);
+        EXPECT_EQ(CurrentEpochBranchId(1000000, p), PQREADY_BRANCH_ID);
+        EXPECT_EQ(PrevEpochBranchId(PQREADY_BRANCH_ID, p), CANOPY);
+        EXPECT_FALSE(p.NetworkUpgradeActive(1000000, Consensus::UPGRADE_VAULT));
+        EXPECT_EQ(NextActivationHeight(100, p), std::nullopt);
+    }
+    // A network with its own IDs (testnet-yb-slow): the walk answers in that network's IDs.
+    {
+        Consensus::Params p = schedule(100, 110);
+        p.vUpgrades[Consensus::UPGRADE_PQREADY].nBranchId = SLOW_PQREADY_BRANCH_ID;
+        p.vUpgrades[Consensus::UPGRADE_VAULT].nBranchId = SLOW_VAULT_BRANCH_ID;
+        EXPECT_EQ(CurrentEpochBranchId(105, p), SLOW_PQREADY_BRANCH_ID);
+        EXPECT_EQ(CurrentEpochBranchId(110, p), SLOW_VAULT_BRANCH_ID);
+        EXPECT_EQ(PrevEpochBranchId(SLOW_VAULT_BRANCH_ID, p), SLOW_PQREADY_BRANCH_ID);
+        EXPECT_EQ(PrevEpochBranchId(SLOW_PQREADY_BRANCH_ID, p), CANOPY);
+        EXPECT_TRUE(IsConsensusBranchId(SLOW_PQREADY_BRANCH_ID, p));
+    }
+}
