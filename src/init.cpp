@@ -1008,6 +1008,27 @@ void InitLogging()
     std::terminate();
 };
 
+// The PQREADY schedule rules of AppInit2 as a function of a network's final schedule, so that the compiled
+// case has a unit test: regtest cannot reach "Vault without PQREADY", since -nuparams implies PQREADY there.
+// Returns the start-up error, or an empty string for a schedule the node accepts.
+std::string PQReadyScheduleError(const Consensus::Params& consensus)
+{
+    const auto& upgrades = consensus.vUpgrades;
+    const int pqHeight = upgrades[Consensus::UPGRADE_PQREADY].nActivationHeight;
+    const int vaultHeight = upgrades[Consensus::UPGRADE_VAULT].nActivationHeight;
+    if (pqHeight != Consensus::NetworkUpgrade::NO_ACTIVATION_HEIGHT) {
+        const int saplingHeight = upgrades[Consensus::UPGRADE_SAPLING].nActivationHeight;
+        if (saplingHeight == Consensus::NetworkUpgrade::NO_ACTIVATION_HEIGHT || saplingHeight > pqHeight) {
+            return "The PQREADY upgrade requires Sapling active at or below its height (quantum spec R-A3: OP_CHECKPQSIG is defined for v4 transactions only)";
+        }
+    }
+    if (vaultHeight != Consensus::NetworkUpgrade::NO_ACTIVATION_HEIGHT &&
+        (pqHeight == Consensus::NetworkUpgrade::NO_ACTIVATION_HEIGHT || pqHeight > vaultHeight)) {
+        return "The Vault upgrade requires PQREADY active at or below its height (vault owners are post-quantum keys)";
+    }
+    return "";
+}
+
 /** Initialize bitcoin.
  *  @pre Parameters should be parsed and config file should be read.
  */
@@ -1419,19 +1440,11 @@ bool AppInit2(boost::thread_group& threadGroup, CScheduler& scheduler)
     // (R-A3 starts with it), so it has Vault's schedule rule; and Vault requires it: every vault
     // owner is a post-quantum key. Equal heights are a schedule (the epoch is then Vault's).
     // (As for Vault above, this line has no v5 type, so NU5 needs no guard here.)
+    // The two rules are PQReadyScheduleError, above AppInit2.
     {
-        const auto& upgrades = chainparams.GetConsensus().vUpgrades;
-        const int pqHeight = upgrades[Consensus::UPGRADE_PQREADY].nActivationHeight;
-        const int vaultHeight = upgrades[Consensus::UPGRADE_VAULT].nActivationHeight;
-        if (pqHeight != Consensus::NetworkUpgrade::NO_ACTIVATION_HEIGHT) {
-            const int saplingHeight = upgrades[Consensus::UPGRADE_SAPLING].nActivationHeight;
-            if (saplingHeight == Consensus::NetworkUpgrade::NO_ACTIVATION_HEIGHT || saplingHeight > pqHeight) {
-                return InitError("The PQREADY upgrade requires Sapling active at or below its height (quantum spec R-A3: OP_CHECKPQSIG is defined for v4 transactions only)");
-            }
-        }
-        if (vaultHeight != Consensus::NetworkUpgrade::NO_ACTIVATION_HEIGHT &&
-            (pqHeight == Consensus::NetworkUpgrade::NO_ACTIVATION_HEIGHT || pqHeight > vaultHeight)) {
-            return InitError("The Vault upgrade requires PQREADY active at or below its height (vault owners are post-quantum keys)");
+        const std::string scheduleError = PQReadyScheduleError(chainparams.GetConsensus());
+        if (!scheduleError.empty()) {
+            return InitError(scheduleError);
         }
     }
 
