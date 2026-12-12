@@ -541,8 +541,8 @@ std::string HelpMessage(HelpMessageMode mode)
         strUsage += HelpMessageOpt("-stopafterblockimport", strprintf("Stop running after importing blocks from disk (default: %u)", DEFAULT_STOPAFTERBLOCKIMPORT));
         strUsage += HelpMessageOpt("-nuparams=hexBranchId:activationHeight", "Use given activation height for specified network upgrade (regtest-only)");
         strUsage += HelpMessageOpt("-acceptnonstdtxn", "Accept non-standard transactions into the mempool (regtest-only) (default: 1; 0 enforces the standardness policy)");
-        strUsage += HelpMessageOpt("-pqfalcon", "Admit OP_CHECKPQSIG scheme 0x02 (FN-DSA-512) from the vault upgrade, as -pqfalconheight=0 (regtest-only) (default: 0)");
-        strUsage += HelpMessageOpt("-pqfalconheight=<h>", "Admit OP_CHECKPQSIG scheme 0x02 (FN-DSA-512) from height <h> once the vault upgrade is active (regtest-only)");
+        strUsage += HelpMessageOpt("-pqfalcon", "Admit OP_CHECKPQSIG scheme 0x02 (FN-DSA-512) from the PQREADY upgrade, as -pqfalconheight=0 (regtest-only) (default: 0)");
+        strUsage += HelpMessageOpt("-pqfalconheight=<h>", "Admit OP_CHECKPQSIG scheme 0x02 (FN-DSA-512) from height <h> once the PQREADY upgrade is active (regtest-only)");
         strUsage += HelpMessageOpt("-eqparams=hexBranchId:N:K", "Use given equihash parameters for specified network upgrade");
         strUsage += HelpMessageOpt("-nurejectoldversions", strprintf("Reject peers that don't know about the current epoch (regtest-only) (default: %u)", DEFAULT_NU_REJECT_OLD_VERSIONS));
         strUsage += HelpMessageOpt(
@@ -1008,6 +1008,27 @@ void InitLogging()
     std::terminate();
 };
 
+// The PQREADY schedule rules of AppInit2 as a function of a network's final schedule, so that the compiled
+// case has a unit test: regtest cannot reach "Vault without PQREADY", since -nuparams implies PQREADY there.
+// Returns the start-up error, or an empty string for a schedule the node accepts.
+std::string PQReadyScheduleError(const Consensus::Params& consensus)
+{
+    const auto& upgrades = consensus.vUpgrades;
+    const int pqHeight = upgrades[Consensus::UPGRADE_PQREADY].nActivationHeight;
+    const int vaultHeight = upgrades[Consensus::UPGRADE_VAULT].nActivationHeight;
+    if (pqHeight != Consensus::NetworkUpgrade::NO_ACTIVATION_HEIGHT) {
+        const int saplingHeight = upgrades[Consensus::UPGRADE_SAPLING].nActivationHeight;
+        if (saplingHeight == Consensus::NetworkUpgrade::NO_ACTIVATION_HEIGHT || saplingHeight > pqHeight) {
+            return "The PQREADY upgrade requires Sapling active at or below its height (quantum spec R-A3: OP_CHECKPQSIG is defined for v4 transactions only)";
+        }
+    }
+    if (vaultHeight != Consensus::NetworkUpgrade::NO_ACTIVATION_HEIGHT &&
+        (pqHeight == Consensus::NetworkUpgrade::NO_ACTIVATION_HEIGHT || pqHeight > vaultHeight)) {
+        return "The Vault upgrade requires PQREADY active at or below its height (vault owners are post-quantum keys)";
+    }
+    return "";
+}
+
 /** Initialize bitcoin.
  *  @pre Parameters should be parsed and config file should be read.
  */
@@ -1385,6 +1406,19 @@ bool AppInit2(boost::thread_group& threadGroup, CScheduler& scheduler)
                 return InitError(strprintf("Invalid network upgrade (%s)", vDeploymentParams[0]));
             }
         }
+        // Regtest only (this block): a Vault height with no PQREADY height implies PQREADY at the same
+        // height, so -nuparams=6d5b7a31:<h> alone keeps meaning what it meant before the split (the
+        // epoch at <h> is Vault's; PQREADY's branch ID is in force at no height). Compiled chain
+        // parameters get no such help: the check below refuses them.
+        {
+            const Consensus::Params& consensus = chainparams.GetConsensus();
+            if (consensus.vUpgrades[Consensus::UPGRADE_PQREADY].nActivationHeight == Consensus::NetworkUpgrade::NO_ACTIVATION_HEIGHT &&
+                consensus.vUpgrades[Consensus::UPGRADE_VAULT].nActivationHeight != Consensus::NetworkUpgrade::NO_ACTIVATION_HEIGHT) {
+                UpdateNetworkUpgradeParameters(Consensus::UPGRADE_PQREADY, consensus.vUpgrades[Consensus::UPGRADE_VAULT].nActivationHeight);
+                LogPrintf("Setting network upgrade activation parameters for %s to height=%d (implied by the Vault height)\n",
+                          HexInt(NetworkUpgradeInfo[Consensus::UPGRADE_PQREADY].nBranchId), consensus.vUpgrades[Consensus::UPGRADE_VAULT].nActivationHeight);
+            }
+        }
     }
 
     // Quantum spec R-A3, checked on every network's final upgrade schedule (compiled chainparams
@@ -1399,6 +1433,18 @@ bool AppInit2(boost::thread_group& threadGroup, CScheduler& scheduler)
         if (vaultHeight != Consensus::NetworkUpgrade::NO_ACTIVATION_HEIGHT &&
             (saplingHeight == Consensus::NetworkUpgrade::NO_ACTIVATION_HEIGHT || saplingHeight > vaultHeight)) {
             return InitError("The Vault upgrade requires Sapling active at or below its height (quantum spec R-A3: the vault opcodes are defined for v4 transactions only)");
+        }
+    }
+
+    // PQREADY carries OP_CHECKPQSIG, which is defined over the ZIP-243 sighash of v4 transactions only
+    // (R-A3 starts with it), so it has Vault's schedule rule; and Vault requires it: every vault
+    // owner is a post-quantum key. Equal heights are a schedule (the epoch is then Vault's).
+    // (As for Vault above, this line has no v5 type, so NU5 needs no guard here.)
+    // The two rules are PQReadyScheduleError, above AppInit2.
+    {
+        const std::string scheduleError = PQReadyScheduleError(chainparams.GetConsensus());
+        if (!scheduleError.empty()) {
+            return InitError(scheduleError);
         }
     }
 

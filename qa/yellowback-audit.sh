@@ -105,6 +105,8 @@ YELLOWBACK_SCRIPTS=$(wfenv YELLOWBACK_SCRIPTS)
 SANITIZER_SCRIPTS=$(wfenv SANITIZER_SCRIPTS)
 NIGHTLY_SCRIPTS=$(wfenv NIGHTLY_SCRIPTS)
 STOCK_BASELINE=$(wfenv STOCK_BASELINE)
+YELLOWBACK_PQREADY_GAP1=$(wfenv YELLOWBACK_PQREADY_GAP1)
+YELLOWBACK_PQREADY_ONLY=$(wfenv YELLOWBACK_PQREADY_ONLY)
 [ -n "$YELLOWBACK_SCRIPTS" ] && [ -n "$STOCK_BASELINE" ] && [ -n "$NIGHTLY_SCRIPTS" ] || {
   echo "could not read YELLOWBACK_SCRIPTS / STOCK_BASELINE / NIGHTLY_SCRIPTS from $WF" >&2; exit 2; }
 
@@ -268,6 +270,12 @@ leg_registration() {
     [ -f "qa/rpc-tests/$n.py" ] || { echo "$n is in a CI list but qa/rpc-tests/$n.py does not exist"; return 1; }
     grep -qE "[\"']$n\.py[\"']" qa/pull-tester/rpc-tests.py || { echo "$n is in a CI list but not in qa/pull-tester/rpc-tests.py"; return 1; }
   done
+  # The PQREADY entries that take a flag: named by the workflow, registered verbatim, and run by a shard.
+  for x in "$YELLOWBACK_PQREADY_GAP1" "$YELLOWBACK_PQREADY_ONLY"; do
+    [ -n "$x" ] || { echo "could not read YELLOWBACK_PQREADY_GAP1 / YELLOWBACK_PQREADY_ONLY from $WF"; return 1; }
+    grep -qF "'$x'" qa/pull-tester/rpc-tests.py || { echo "$x is not in qa/pull-tester/rpc-tests.py"; return 1; }
+  done
+  grep -qF 'extra=("$YELLOWBACK_PQREADY_GAP1" "$YELLOWBACK_PQREADY_ONLY")' "$WF" || { echo "no functional shard of $WF runs YELLOWBACK_PQREADY_GAP1 and YELLOWBACK_PQREADY_ONLY"; return 1; }
   # The push tier runs YELLOWBACK_SCRIPTS + STOCK_BASELINE in shards: every name in exactly one shard.
   python3 qa/yellowback-ci-shard.py --check $YELLOWBACK_SCRIPTS $STOCK_BASELINE
   # EDGES is the topology declaration (it names the v3 attestor slots 6-7); a six-node v2 script that
@@ -702,6 +710,27 @@ leg_cross_line() {
   else
     echo "NOT CHECKED: no other node line (set YB_OTHER_LINE_REF, or YB_OTHER_LINE_DIR + YB_OTHER_LINE_REV, or check it out at the sibling path)"
     in_ci && return 1; [ "$require_cross_line" = 0 ] || { echo "--require-cross-line: NOT CHECKED is a failure"; return 1; }; return 0
+  fi
+  # ycash6's Yugen line (decision Y-18): ycash-dd never carries Yugen, so a ycash6 tree that does is compared as
+  # it is without Yugen, the way ycash6's own cross-line leg compares itself with this line. Its
+  # qa/yugen/cross-line-delta.patch (every Yugen edit to a manifest path, and nothing else) is reverse-applied
+  # to that revision in a scratch index (no checkout, nothing written to the other repository's branches) and the
+  # checks below read the resulting tree. ycash6's upgrade/pqready is cut from its Yugen line, so this is the
+  # comparison upgrade/pqready gets; a ycash6 revision without the patch (its upgrade/vault) is read as it is.
+  local odir=${YB_OTHER_LINE_DIR:-.} orev=${YB_OTHER_LINE_REF:-${YB_OTHER_LINE_REV:-}}
+  [ -n "${YB_OTHER_LINE_REF:-}" ] && odir=.
+  if git -C "$odir" cat-file -e "$orev:qa/yugen/cross-line-delta.patch" 2>/dev/null; then
+    local ytmp ytree=
+    ytmp=$(mktemp -d)
+    if git -C "$odir" show "$orev:qa/yugen/cross-line-delta.patch" > "$ytmp/delta.patch" \
+       && GIT_INDEX_FILE="$ytmp/index" git -C "$odir" read-tree "$orev" \
+       && GIT_INDEX_FILE="$ytmp/index" git -C "$odir" apply --cached -R "$ytmp/delta.patch"; then
+      ytree=$(GIT_INDEX_FILE="$ytmp/index" git -C "$odir" write-tree) || ytree=
+    fi
+    rm -rf "$ytmp"
+    [ -n "$ytree" ] || { echo "  error: the other line's qa/yugen/cross-line-delta.patch does not reverse-apply to $orev"; return 1; }
+    echo "other line is ycash6's Yugen line: compared with its qa/yugen/cross-line-delta.patch reverted (tree $(git -C "$odir" rev-parse --short "$ytree"))"
+    if [ -n "${YB_OTHER_LINE_REF:-}" ]; then YB_OTHER_LINE_REF=$ytree; else YB_OTHER_LINE_REV=$ytree; fi
   fi
   local rc=0
   # Vectors, qa goldens, pqkey, the spec and the three overlay trees (audit W3-P-2).

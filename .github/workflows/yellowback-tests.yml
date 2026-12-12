@@ -46,6 +46,7 @@ on:
     branches: &node-line-branches
       - harden/yellowback
       - upgrade/vault
+      - upgrade/pqready
       - upgrade/vault-in-term
       - upgrade/quantum-vaults
       - feature/yellowback-price-attest
@@ -104,7 +105,16 @@ env:
   # wallet_pq_coinbase_spend joined on 2026-11-16 (beta3: a post-quantum miner shields its coinbase with z_sendmany, with and without -regtestshieldcoinbase).
   # wallet_pq_sendmany_lock joined on 2026-11-16 (beta3 review S-1: a post-quantum send keeps its coins locked until it ends).
   # wallet_pq_shieldcoinbase joined on 2026-11-18 (beta4 item 7a: z_shieldcoinbase moves a post-quantum reward to Sapling at the exact amount, as yewd).
-  YELLOWBACK_SCRIPTS: yellowback_index yellowback_upgrade yellowback_mining yellowback_lifecycle yellowback_claim yellowback_activation_reorg yellowback_reorg_restart yellowback_redeem_boundary yellowback_fees yellowback_fees_reaccept yellowback_interm yellowback_cancel_limit yellowback_pq yellowback_pq_dayone yellowback_tag_v2 yellowback_tag_v2_falcon yellowback_void_mint yellowback_mint_armed yellowback_pricefeed yellowback_wallet_restore yellowback_sapling yellowback_stock_node yellowback_rpc_contract yellowback_hardening yellowback_attest yellowback_attest_wallet yellowback_attest_bond yellowback_attest_evict yellowback_attest_rejoin yellowback_attest_live yellowback_quote yellowback_stratum yellowback_chainviz yellowback_wallet_lifecycle yellowback_framework_smoke vault_upgrade vault_activation_restart stopatheight ycash_ydf_default ycash_bootstrap testnet_ceremony vault_rpc vault_rpc_contract vault_refee vault_primitive vault_slashing vault_bridge vault_pq vault_pq_wallet vault_pq_wallet_restore vault_pq_reorg vault_undo_prune vault_policy vault_dos vault_pq_relay vault_lock_from wallet_pq_address wallet_balance_by_type wallet_getnewaddress_type wallet_yed_held_guard wallet_yed_output_guard lightwalletd_only yellowback_lightwalletd z_validateaddress_nowallet wallet_address_matrix wallet_pq_fee_cap wallet_yed_ecc_token wallet_beta2_followups wallet_beta2_followups2 getrawtransaction_insight_pq ycash_ydf_mandate_end wallet_gettransaction_fee value_pools_by_type getcoinbasetemplatefor wallet_pq_coinbase_spend wallet_pq_sendmany_lock wallet_pq_shieldcoinbase yugen_refuse
+  # pqready_same_height, pqready_then_vault (gap 10) and pqready_vault_reorg joined on 2026-12-12 (the PQREADY slot,
+  # doc/pqready.md; as ycash6's review 2, S-1). Their argument variants are the two quoted entries below.
+  # pqready_presplit_chain joined with them: it replays the recorded chain of a ycashd from before the split, so the
+  # chain-preservation claim is tested here without a second binary (pqready_same_height's PQREADY_BASE_YCASHD run).
+  YELLOWBACK_SCRIPTS: yellowback_index yellowback_upgrade yellowback_mining yellowback_lifecycle yellowback_claim yellowback_activation_reorg yellowback_reorg_restart yellowback_redeem_boundary yellowback_fees yellowback_fees_reaccept yellowback_interm yellowback_cancel_limit yellowback_pq yellowback_pq_dayone yellowback_tag_v2 yellowback_tag_v2_falcon yellowback_void_mint yellowback_mint_armed yellowback_pricefeed yellowback_wallet_restore yellowback_sapling yellowback_stock_node yellowback_rpc_contract yellowback_hardening yellowback_attest yellowback_attest_wallet yellowback_attest_bond yellowback_attest_evict yellowback_attest_rejoin yellowback_attest_live yellowback_quote yellowback_stratum yellowback_chainviz yellowback_wallet_lifecycle yellowback_framework_smoke vault_upgrade vault_activation_restart stopatheight ycash_ydf_default ycash_bootstrap testnet_ceremony vault_rpc vault_rpc_contract vault_refee vault_primitive vault_slashing vault_bridge vault_pq vault_pq_wallet vault_pq_wallet_restore vault_pq_reorg vault_undo_prune vault_policy vault_dos vault_pq_relay vault_lock_from wallet_pq_address wallet_balance_by_type wallet_getnewaddress_type wallet_yed_held_guard wallet_yed_output_guard lightwalletd_only yellowback_lightwalletd z_validateaddress_nowallet wallet_address_matrix wallet_pq_fee_cap wallet_yed_ecc_token wallet_beta2_followups wallet_beta2_followups2 getrawtransaction_insight_pq ycash_ydf_mandate_end wallet_gettransaction_fee value_pools_by_type getcoinbasetemplatefor wallet_pq_coinbase_spend wallet_pq_sendmany_lock wallet_pq_shieldcoinbase yugen_refuse pqready_same_height pqready_then_vault pqready_vault_reorg pqready_presplit_chain
+  # The PQREADY scripts that take a flag: rpc-tests.py registers `<script>.py <flag>` as one entry and matches a
+  # bare name to the plain entry only, so each is its own variable, always passed quoted. The last functional
+  # shard runs both.
+  YELLOWBACK_PQREADY_GAP1: pqready_then_vault.py --gap=1
+  YELLOWBACK_PQREADY_ONLY: vault_pq_reorg.py --pqready-only
   # The functional scripts the nightly job runs by name, each in its own step (they need the Rust
   # attest agent, the devnet, or a ycash-legacy build). The audit counts them as run by CI.
   NIGHTLY_SCRIPTS: yellowback_attest_agent yellowback_cancel_agent yellowback_devnet_roles yellowback_devnet_upgrade yellowback_stockparity vault_prune_floor
@@ -455,10 +465,14 @@ jobs:
           mkdir -p "$TMPDIR"
           python3 qa/yellowback-ci-shard.py --plan "$SHARDS" $YELLOWBACK_SCRIPTS $STOCK_BASELINE
           names=$(python3 qa/yellowback-ci-shard.py --shard "$SHARD" --of "$SHARDS" $YELLOWBACK_SCRIPTS $STOCK_BASELINE)
+          # The PQREADY entries that take a flag ride the last shard, each as one quoted argument.
+          extra=()
+          if [ "$SHARD" = "$SHARDS" ]; then extra=("$YELLOWBACK_PQREADY_GAP1" "$YELLOWBACK_PQREADY_ONLY"); fi
           # rpc-tests.py with no name runs its whole default suite: an empty shard runs nothing.
-          if [ -z "$names" ]; then echo "shard $SHARD/$SHARDS is empty"; exit 0; fi
-          echo "shard $SHARD/$SHARDS: $names"
-          case " $names " in
+          if [ -z "$names" ] && [ "${#extra[@]}" -eq 0 ]; then echo "shard $SHARD/$SHARDS is empty"; exit 0; fi
+          echo "shard $SHARD/$SHARDS: $names ${extra[*]}"
+          # vault_pq_reorg.py --pqready-only (the last shard) needs the Falcon signer as vault_pq_reorg does.
+          case " $names ${extra[*]:+vault_pq_reorg} " in
             *" vault_pq_reorg "*)
               # Audit 04/F-1: the early, named failure for the shard whose script needs the Falcon signer.
               python3 - <<'PY' || { echo "the Falcon signer does not build (test_framework/pq.py _falcon_load); vault_pq_reorg would SKIP"; exit 1; }
@@ -468,7 +482,7 @@ jobs:
           PY
               ;;
           esac
-          qa/pull-tester/rpc-tests.py --fail-on-skip -j4 --nozmq --nocleanup $names
+          qa/pull-tester/rpc-tests.py --fail-on-skip -j4 --nozmq --nocleanup $names "${extra[@]}"
       - name: Upload node logs on failure
         # warn, not ignore, on every failure-log upload: a path that matches nothing (a moved TMPDIR,
         # a renamed node directory) shows as a warning on the run instead of losing the logs silently
@@ -525,7 +539,9 @@ jobs:
           if [ "$REF_TYPE" = tag ] || { [[ $REF == release/* ]] && [ "$other" != "$REF" ]; }; then
             other=upgrade/vault
             if [[ $REF == vault-params/v* ]] && git ls-remote --exit-code --tags "https://github.com/$OTHER_LINE_REPO.git" "refs/tags/${REF#vault-params/}" >/dev/null 2>&1; then other=${REF#vault-params/}; fi
-          elif [ "$REF" != upgrade/vault ] && [ "$other" != "$REF" ] && grep -q '"inTermClaims"' src/rpc/yellowback.cpp 2>/dev/null; then
+          elif [ "$REF" != upgrade/vault ] && [ "$REF" != upgrade/pqready ] && [ "$other" != "$REF" ] && grep -q '"inTermClaims"' src/rpc/yellowback.cpp 2>/dev/null; then
+            # (upgrade/pqready is cut from upgrade/vault and is routed as it is: ycash6's upgrade/pqready when that
+            # branch exists, else its upgrade/vault; never a record branch.)
             other=upgrade/vault-in-term
             if grep -q '"falconActive"' src/rpc/yellowback.cpp 2>/dev/null; then other=upgrade/quantum-vaults; fi
           fi
@@ -534,8 +550,10 @@ jobs:
           # change together). A missing branch keeps the upgrade/vault comparison above, and so does a
           # stale one (beta2 list item 63: the head of an already merged pull request, or a branch that adds
           # nothing to upgrade/vault); qa/yellowback-other-line-branch.py decides and prints why.
-          if [ "$other" = upgrade/vault ] && [ -n "$HEAD_REF" ]; then
-            other=$(python3 qa/yellowback-other-line-branch.py --repo "$OTHER_LINE_REPO" --branch "$HEAD_REF")
+          # The same holds for a pull request into upgrade/pqready: the pair (this line's and ycash6's) lands
+          # together, and neither line's upgrade/pqready has the change before its own half merges.
+          if { [ "$other" = upgrade/vault ] || [ "$other" = upgrade/pqready ]; } && [ -n "$HEAD_REF" ]; then
+            other=$(python3 qa/yellowback-other-line-branch.py --repo "$OTHER_LINE_REPO" --branch "$HEAD_REF" --base "$other")
           fi
           echo "mode=$m" >> "$GITHUB_OUTPUT"; echo "other=$other" >> "$GITHUB_OUTPUT"
           echo "audit mode $m (ref $REF, other $other)"

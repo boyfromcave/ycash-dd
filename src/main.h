@@ -78,7 +78,7 @@ static const CAmount HIGH_TX_FEE_PER_KB = 0.01 * COIN;
 static const CAmount HIGH_MAX_TX_FEE = 100 * HIGH_TX_FEE_PER_KB;
 /** Default for -maxorphantx, maximum number of orphan transactions kept in memory */
 static const unsigned int DEFAULT_MAX_ORPHAN_TRANSACTIONS = 100;
-/** The largest orphan transaction kept, in bytes, before UPGRADE_VAULT is active at the next block ... */
+/** The largest orphan transaction kept, in bytes, before UPGRADE_PQREADY is active at the next block ... */
 static const unsigned int MAX_ORPHAN_TX_SIZE = 5000;
 /** ... and once it is: below 100,000 bytes, the 6.20.0 line's bound, so SLH-DSA spends (one input ~8 KB, a
  *  consolidation of several more) that arrive before their parent are parked (audit 07/F-6 and its review). */
@@ -460,14 +460,16 @@ bool IsExpiringSoonTx(const CTransaction &tx, int nNextBlockHeight);
 bool CheckFinalTx(const CTransaction &tx, int flags = -1);
 
 /**
- * The script verification flags UPGRADE_VAULT adds for a block at nHeight
- * (SCRIPT_VERIFY_CHECKSEQUENCEVERIFY | SCRIPT_VERIFY_VAULT, plan §15.1), or 0 before it.
- * From params.pqFalconHeight (IsPQFalconActive) it adds SCRIPT_VERIFY_PQ_FALCON too (quantum plan §4.8).
+ * The script verification flags UPGRADE_PQREADY and UPGRADE_VAULT add for a block at nHeight, as
+ * one union: 0 before PQREADY; SCRIPT_VERIFY_PQ from it, with SCRIPT_VERIFY_PQ_FALCON from
+ * params.pqFalconHeight (IsPQFalconActive, quantum plan §4.8); and
+ * SCRIPT_VERIFY_CHECKSEQUENCEVERIFY | SCRIPT_VERIFY_VAULT (plan §15.1) on top from Vault.
+ * (The name predates the split: Vault carried all four.)
  */
 unsigned int GetVaultScriptFlags(int nHeight, const Consensus::Params& params);
 
 /**
- * OP_CHECKPQSIG scheme 0x02 (FN-DSA-512) is admitted at nHeight: UPGRADE_VAULT is active and
+ * OP_CHECKPQSIG scheme 0x02 (FN-DSA-512) is admitted at nHeight: UPGRADE_PQREADY is active and
  * nHeight >= params.pqFalconHeight (quantum spec R-A2). The one test for Falcon activation.
  */
 bool IsPQFalconActive(const Consensus::Params& params, int nHeight);
