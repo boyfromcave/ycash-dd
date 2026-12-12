@@ -35,8 +35,8 @@ namespace yellowback {
 
 /** The self-check flags of every input this builder signs (q/wallet's verify-flags SignSignature): a PQ input (a
  *  TX_PQPKH token or YEC coin, the V's owner) exists only under UPGRADE_VAULT, and OP_CHECKPQSIG is BAD_OPCODE
- *  under STANDARD alone (quantum spec §5.2); PQ_FALCON lets a Falcon holder verify (only past the Falcon height). */
-static const unsigned int SIGN_FLAGS = STANDARD_SCRIPT_VERIFY_FLAGS | SCRIPT_VERIFY_CHECKSEQUENCEVERIFY | SCRIPT_VERIFY_VAULT | SCRIPT_VERIFY_PQ_FALCON;
+ *  without SCRIPT_VERIFY_PQ, so under STANDARD alone (quantum spec §5.2); PQ_FALCON lets a Falcon holder verify (only past the Falcon height). */
+static const unsigned int SIGN_FLAGS = STANDARD_SCRIPT_VERIFY_FLAGS | SCRIPT_VERIFY_CHECKSEQUENCEVERIFY | SCRIPT_VERIFY_VAULT | SCRIPT_VERIFY_PQ | SCRIPT_VERIFY_PQ_FALCON;
 
 /** The PQ schemes among a YED transaction's inputs (the V's owner first), `other` counting the rest. */
 static std::vector<uint8_t> YedInputSchemes(const std::vector<CScript>& prevScripts, std::optional<uint8_t> ownerScheme, size_t& other)

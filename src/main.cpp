@@ -786,18 +786,26 @@ bool CheckFinalTx(const CTransaction &tx, int flags)
 
 bool IsPQFalconActive(const Consensus::Params& params, int nHeight)
 {
-    return params.NetworkUpgradeActive(nHeight, Consensus::UPGRADE_VAULT) &&
+    return params.NetworkUpgradeActive(nHeight, Consensus::UPGRADE_PQREADY) &&
            params.pqFalconHeight != Consensus::NetworkUpgrade::NO_ACTIVATION_HEIGHT &&
            nHeight >= params.pqFalconHeight;
 }
 
 unsigned int GetVaultScriptFlags(int nHeight, const Consensus::Params& params)
 {
-    if (!params.NetworkUpgradeActive(nHeight, Consensus::UPGRADE_VAULT))
-        return 0;
-    if (IsPQFalconActive(params, nHeight))
-        return SCRIPT_VERIFY_CHECKSEQUENCEVERIFY | SCRIPT_VERIFY_VAULT | SCRIPT_VERIFY_PQ_FALCON;
-    return SCRIPT_VERIFY_CHECKSEQUENCEVERIFY | SCRIPT_VERIFY_VAULT;
+    // UPGRADE_PQREADY: OP_CHECKPQSIG, and scheme 0x02 from pqFalconHeight. UPGRADE_VAULT, which
+    // requires PQREADY at or below its height (init.cpp): CSV and the set opcodes on top. The two
+    // parts are composed independently: were Vault ever active without PQREADY, CSV and the set
+    // opcodes would stay with the other Vault rules and only OP_CHECKPQSIG would be refused.
+    unsigned int flags = 0;
+    if (params.NetworkUpgradeActive(nHeight, Consensus::UPGRADE_PQREADY)) {
+        flags |= SCRIPT_VERIFY_PQ;
+        if (IsPQFalconActive(params, nHeight))
+            flags |= SCRIPT_VERIFY_PQ_FALCON;
+    }
+    if (params.NetworkUpgradeActive(nHeight, Consensus::UPGRADE_VAULT))
+        flags |= SCRIPT_VERIFY_CHECKSEQUENCEVERIFY | SCRIPT_VERIFY_VAULT;
+    return flags;
 }
 
 std::optional<int> CalculateSequenceLocks(const CTransaction& tx, const std::vector<int>& prevHeights)
@@ -1976,7 +1984,7 @@ bool AcceptToMemoryPool(
         // goes on to the stock checks below, which score every other failure as stock: the error of the
         // first failing input of the whole transaction would not say which input failed (audit 07/F-1 and
         // its review).
-        if (vaultFlags) {
+        if (vaultFlags & SCRIPT_VERIFY_VAULT) {
             if (auto nTemplate = FindVaultTemplateInput(tx, view)) {
                 const CCoins* coins = view.AccessCoins(tx.vin[*nTemplate].prevout.hash);
                 const auto snapshot = vaultSnapshot ? vaultSnapshot : vault::TipSnapshot();
