@@ -129,7 +129,7 @@ class WalletPQAddressTest(BitcoinTestFramework):
 
         print('before the vault upgrade: no PQ address')
         assert n0.getblockcount() + 1 < ACTIVATION
-        assert_raises_rpc('vault upgrade', n0.getnewaddress, '', 'pq')
+        assert_raises_rpc('PQREADY upgrade', n0.getnewaddress, '', 'pq')
         self.mine(ACTIVATION - n0.getblockcount())
 
         print('getnewaddress "" "pq": an rq… address of the PQ key chain, in the address book')
