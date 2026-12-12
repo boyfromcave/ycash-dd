@@ -68,6 +68,8 @@ PQREADY-only heights.
 Checked at start-up on every network (`src/init.cpp`):
 
 - Vault requires PQREADY at or below its height. A Vault height with no PQREADY height is refused.
+  The release tooling refuses the same schedules before a binary runs (R11 in
+  `qa/yellowback-vault-params.py`, applied by `qa/yellowback-release-heights.sh` at every stage).
 - PQREADY requires Sapling at or below its height. (ycash6 also refuses PQREADY with NU5 to NU6.2;
   this line has no such rule, for PQREADY as for Vault: it has no v5 type and one history-leaf format.)
 
@@ -76,8 +78,12 @@ Vault share a height the epoch from that block is Vault's: transactions sign for
 chain-history tree is the Vault epoch's, and the PQREADY ID is in force at no height. A chain mined
 with a Vault height alone is valid, block for block, under PQREADY at that same height. This is the
 fast testnet's schedule (both at 510,400). `pqready_same_height.py` run with `PQREADY_BASE_YCASHD`
-set to a binary from before the split mines the chain with that binary and reindexes it with this one. A PQREADY height below an existing chain's Vault height is
-not: it opens an epoch those blocks were not mined under.
+set to a binary from before the split mines the chain with that binary and reindexes it with this one.
+That run was made once, with a ycashd built from the commit before the split (`2cb8e5ee6`), and its
+chain is kept: `pqready_presplit_chain.py` replays it in CI ("The recorded chain" below). A PQREADY
+height below an existing chain's Vault height is not a schedule for that chain: it opens an epoch
+those blocks were not mined under (the recorded chain is refused at the second block of such an
+epoch, `bad-heartwood-root-in-block`).
 
 **One after the other.** With PQREADY at `h` and Vault at `h' > h`, blocks `h` to `h' - 1` are an
 epoch of their own under `50515231`. A signature made for one epoch is refused in the next
@@ -111,7 +117,9 @@ the Vault block the activation floor refuses every branch of an intent-shaped ou
 
 The last form is regtest's only (the `-nuparams` path): a Vault height with no PQREADY height implies
 PQREADY at the same height, so command lines and harness files written before the split keep their
-meaning. Compiled chain parameters get no such help.
+meaning. Compiled chain parameters get no such help. `-nuparams=50515231:-1` is "no height", the
+stock way to leave a slot off, so beside a Vault height it switches nothing off: PQREADY is implied
+at Vault's height.
 
 ## RPC
 
@@ -122,11 +130,22 @@ PQREADY; their refusals say "the PQREADY upgrade" where they said "the vault upg
 SLH-DSA spend) from PQREADY, where it did from Vault (`AddOrphanTx`, `src/main.cpp`; this line only:
 ycash6's bound does not depend on the height).
 
+`yed_getparams` reports `falconActive` and `falconHeight` from the YED module's mirror, which is
+max(Vault height, `pqFalconHeight`). In a PQREADY epoch below Vault it therefore says Falcon is not
+active while `getnewaddress pq` and `yed_getnewaddress` already hand out Falcon addresses, which
+consensus accepts there. No rule reads the mirror below Vault; a client that needs the consensus
+answer in that epoch reads the PQREADY height from `getblockchaininfo`.
+
 ## Tests
 
-`qa/rpc-tests/pqready_same_height.py`, `qa/rpc-tests/pqready_then_vault.py` (`--gap=10`, `--gap=1`),
+`qa/rpc-tests/pqready_same_height.py`, `qa/rpc-tests/pqready_presplit_chain.py`,
+`qa/rpc-tests/pqready_then_vault.py` (`--gap=10`, `--gap=1`),
 `qa/rpc-tests/vault_pq_reorg.py --pqready-only`, `qa/rpc-tests/pqready_vault_reorg.py` (reorgs across
-both boundaries, the vault-shaped and the intent-shaped output, `-reindex`); gtest `PQReadyUpgrade.*`;
+both boundaries, the vault-shaped and the intent-shaped output, `-reindex`); gtest `PQReadyUpgrade.*`
+(the slot, the epoch walk, `EquihashRows`: the per-upgrade table and what main, the fast testnet and
+regtest read in a PQREADY-only epoch, `ScheduleRules`: the start-up rules on compiled parameters, a
+Vault height with no PQREADY height among them); `qa/test_yellowback_vault_params.py` and
+`qa/test_yellowback_release_heights.py` (R11);
 `pq_script_tests` (`pqready_flags_by_height`, `pq_v4_only_from_pqready`), `pq_channel_tests`
 (`pq_standardness_from_pqready`), `vault_policy_tests` (`templates_not_standard_at_pqready_only`),
 `DoS_tests` (`DoS_pq_sized_orphans`: the orphan bound follows PQREADY).
@@ -139,15 +158,33 @@ For a script failure `submitblock` says `rejected` and the node names no script 
 in the script-check queue); the test asserts that the block is marked invalid and that the mempool
 refuses the same transaction with the script error.
 
+### The recorded chain
+
+`qa/rpc-tests/golden/pqready_presplit_chain.json.gz` is the chain of `pqready_same_height.py`'s first
+step as a ycashd from before the split mined it (218 blocks, Vault at 200: a set, vaults with an
+SLH-DSA owner, an owner spend, a `TX_PQPKH` payment and its spend), with that binary's answers at the
+tip: block hashes, the UTXO set hash, the vault and set state, the branch ID in force.
+`pqready_presplit_chain.py` gives the blocks to three nodes of this binary with `submitblock`. With the
+recorded arguments (a Vault height alone) and with PQREADY and Vault both named at 200, every block
+is accepted and the answers are the old binary's. With PQREADY at 190 the chain is refused at block
+191, which shows the replay can tell the schedules apart. No second binary is built in CI.
+`qa/rpc-tests/test_framework/presplit_chain.py` records and reads the fixture and names no node line:
+ycash6 records its own chain with its own pre-split binary (the two lines' regtest parameters
+differ) and reads it with the same module. The fixture is re-recorded only when the harness chain
+changes deliberately (the command is in the test's header), always with the pre-split binary.
+
 In CI (`.github/workflows/yellowback-tests.yml`, the push tier's functional shards):
-`pqready_same_height`, `pqready_then_vault` (gap 10) and `pqready_vault_reorg` are in
+`pqready_same_height`, `pqready_presplit_chain`, `pqready_then_vault` (gap 10) and `pqready_vault_reorg` are in
 `YELLOWBACK_SCRIPTS`; `pqready_then_vault.py --gap=1` and `vault_pq_reorg.py --pqready-only` are the
-`YELLOWBACK_PQREADY_GAP1` and `YELLOWBACK_PQREADY_ONLY` entries, run by the last shard. All five are
+`YELLOWBACK_PQREADY_GAP1` and `YELLOWBACK_PQREADY_ONLY` entries, run by the last shard. All six are
 registered in `qa/pull-tester/rpc-tests.py`, and `qa/yellowback-audit.sh` checks the wiring.
 
-Not tested: the start-up refusal of a compiled schedule with a Vault height and no PQREADY height
-(regtest cannot reach it: `-nuparams` implies PQREADY), and a sync of the fast testnet through
-510,400 with this binary.
+Not tested: a sync of the fast testnet through 510,400 with this binary; a restart under a changed
+PQREADY height without `-reindex` (the rewind path); the two lines' binaries on one two-epoch chain.
+The start-up refusal of a compiled schedule with a Vault height and no PQREADY height cannot be
+reached on regtest (`-nuparams` implies PQREADY), so it is tested as a function: the two rules are
+`PQReadyScheduleError` (`src/init.cpp`), which `AppInit2` calls and `PQReadyUpgrade.ScheduleRules`
+exercises with compiled parameters.
 
 ## What differs from ycash6
 
@@ -166,13 +203,17 @@ branch IDs, the heights, the start-up texts and the RPC texts are the same. Not 
 | The orphan size bound | fixed | 99,999 bytes from PQREADY |
 | `pqready_mixed.py` (one chain shared with a koganyd) | by hand | not carried: this line has no kogany harness |
 | `z_sendmany` in the tests | with a privacy policy | without (v4.5.0 has none) |
-| `pqready_vault_reorg.py` | moves the tips at once | waits for the mempools to agree first (below) |
+| `pqready_vault_reorg.py` | waits for the mempools to agree first, as here (below) | the same |
+| The start-up schedule rules | inline in `AppInit2` | `PQReadyScheduleError`, called by `AppInit2` (the same rules and texts; a function so the compiled case has a unit test) |
+| The recorded pre-split chain | not recorded yet (the module and the test are line-neutral) | `golden/pqready_presplit_chain.json.gz` |
 
 A node that is handed a transaction signed for a later epoch than its next block's fails the script
 (the ID is not the previous epoch's, so it is not `old-consensus-branch-id`), scores the peer 100 and
 drops the connection. That is the rule at every branch-ID boundary, on both lines, and the split adds
 one boundary. `pqready_vault_reorg.py` steps two nodes back across it one after the other, and this
 line relays a transaction at once, so without the wait about one run in three lost its connection.
+The race is a property of both lines (ycash6 only meets it less often), so ycash6's copy of the test
+carries the same wait.
 
 The module's Falcon mirror (`PQFalconHeightOf`, `src/yellowback/index.{h,cpp}`) keeps its code:
 max(Vault height, `pqFalconHeight`). Its comments now say what the split made true: it equals
