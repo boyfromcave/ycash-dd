@@ -16,7 +16,7 @@ name: secops
 # Tools are pinned release binaries checked against the sha256 recorded here, or hash-locked pip installs.
 on:
   push:
-    branches: ['upgrade/vault']
+    branches: ['upgrade/vault', 'upgrade/pqready']
   pull_request:
   schedule:
     - cron: '43 3 * * *'

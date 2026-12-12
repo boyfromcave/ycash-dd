@@ -105,6 +105,8 @@ YELLOWBACK_SCRIPTS=$(wfenv YELLOWBACK_SCRIPTS)
 SANITIZER_SCRIPTS=$(wfenv SANITIZER_SCRIPTS)
 NIGHTLY_SCRIPTS=$(wfenv NIGHTLY_SCRIPTS)
 STOCK_BASELINE=$(wfenv STOCK_BASELINE)
+YELLOWBACK_PQREADY_GAP1=$(wfenv YELLOWBACK_PQREADY_GAP1)
+YELLOWBACK_PQREADY_ONLY=$(wfenv YELLOWBACK_PQREADY_ONLY)
 [ -n "$YELLOWBACK_SCRIPTS" ] && [ -n "$STOCK_BASELINE" ] && [ -n "$NIGHTLY_SCRIPTS" ] || {
   echo "could not read YELLOWBACK_SCRIPTS / STOCK_BASELINE / NIGHTLY_SCRIPTS from $WF" >&2; exit 2; }
 
@@ -268,6 +270,12 @@ leg_registration() {
     [ -f "qa/rpc-tests/$n.py" ] || { echo "$n is in a CI list but qa/rpc-tests/$n.py does not exist"; return 1; }
     grep -qE "[\"']$n\.py[\"']" qa/pull-tester/rpc-tests.py || { echo "$n is in a CI list but not in qa/pull-tester/rpc-tests.py"; return 1; }
   done
+  # The PQREADY entries that take a flag: named by the workflow, registered verbatim, and run by a shard.
+  for x in "$YELLOWBACK_PQREADY_GAP1" "$YELLOWBACK_PQREADY_ONLY"; do
+    [ -n "$x" ] || { echo "could not read YELLOWBACK_PQREADY_GAP1 / YELLOWBACK_PQREADY_ONLY from $WF"; return 1; }
+    grep -qF "'$x'" qa/pull-tester/rpc-tests.py || { echo "$x is not in qa/pull-tester/rpc-tests.py"; return 1; }
+  done
+  grep -qF 'extra=("$YELLOWBACK_PQREADY_GAP1" "$YELLOWBACK_PQREADY_ONLY")' "$WF" || { echo "no functional shard of $WF runs YELLOWBACK_PQREADY_GAP1 and YELLOWBACK_PQREADY_ONLY"; return 1; }
   # The push tier runs YELLOWBACK_SCRIPTS + STOCK_BASELINE in shards: every name in exactly one shard.
   python3 qa/yellowback-ci-shard.py --check $YELLOWBACK_SCRIPTS $STOCK_BASELINE
   # EDGES is the topology declaration (it names the v3 attestor slots 6-7); a six-node v2 script that

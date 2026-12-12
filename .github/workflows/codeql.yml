@@ -14,7 +14,7 @@ name: codeql
 # the PR itself. pull_request + push to upgrade/vault + weekly (Mondays 04:41 UTC).
 on:
   push:
-    branches: ['upgrade/vault']
+    branches: ['upgrade/vault', 'upgrade/pqready']
   pull_request:
   schedule:
     - cron: '41 4 * * 1'

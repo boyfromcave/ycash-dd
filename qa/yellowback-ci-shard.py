@@ -90,6 +90,9 @@ WEIGHTS = {
     # Not measured yet: DEFAULT written out (2026-11-11), so the split is unchanged and the audit's
     # registration leg can require a row for every push-tier script the fork owns. Replace with a measurement.
     "lightwalletd_only":        240,
+    "pqready_same_height":      240,
+    "pqready_then_vault":       240,
+    "pqready_vault_reorg":      240,
     "stopatheight":             240,
     "testnet_ceremony":         240,
     "vault_dos":                240,
