@@ -1219,7 +1219,7 @@ bool ContextualCheckTransaction(
     if (tx.IsCoinBase() && IsPQCoinbaseStep2Active(consensus, nHeight)) {
         if (tx.vShieldedOutput.size() > 0)
             return state.DoS(
-                DOS_LEVEL_BLOCK,
+                dosLevelConstricting,
                 error("ContextualCheckTransaction(): coinbase has a shielded output at or above the post-quantum coinbase height"),
                 REJECT_INVALID, "bad-cb-pq-only-shielded-output");
     }
@@ -1231,7 +1231,7 @@ bool ContextualCheckTransaction(
         for (const CTxOut& out : tx.vout) {
             if (out.nValue != 0 && IsPQCoinbaseSchemeInactive(consensus, nHeight, out.scriptPubKey))
                 return state.DoS(
-                    DOS_LEVEL_BLOCK,
+                    dosLevelConstricting,
                     error("ContextualCheckTransaction(): coinbase pays a post-quantum script whose scheme is not active"),
                     REJECT_INVALID, "bad-cb-pq-scheme-inactive");
         }
@@ -1240,7 +1240,7 @@ bool ContextualCheckTransaction(
         for (const CTxOut& out : tx.vout) {
             if (out.nValue != 0 && !IsPQCoinbaseScript(out.scriptPubKey))
                 return state.DoS(
-                    DOS_LEVEL_BLOCK,
+                    dosLevelConstricting,
                     error("ContextualCheckTransaction(): coinbase pays a script that is not post-quantum at or above the post-quantum coinbase height"),
                     REJECT_INVALID, "bad-cb-pq-only-output-not-pq");
         }
