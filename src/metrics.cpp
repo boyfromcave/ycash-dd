@@ -1,4 +1,5 @@
 // Copyright (c) 2016 The Zcash developers
+// Copyright (c) 2026 The Ycash developers
 // Distributed under the MIT software license, see the accompanying
 // file COPYING or https://www.opensource.org/licenses/mit-license.php .
 
@@ -496,6 +497,9 @@ int printMetrics(size_t cols, bool mining)
                         } else {
                             // Founders reward is optional
                             vFoundersReward = subsidy * nYdfFeePercentage / 100;
+                            // From step 2 of the PQREADY coinbase rule the miner leaves the output out (miner.cpp).
+                            if (IsPQCoinbaseStep2Active(consensusParams, height) && !IsPQCoinbaseScript(Params().GetFoundersRewardScriptAtHeight(height)))
+                                vFoundersReward = 0;
                         }
 
                         subsidy -= vFoundersReward;

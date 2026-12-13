@@ -169,6 +169,13 @@ void SelectParams(const std::string& chain);
 void UpdateNetworkUpgradeParameters(Consensus::UpgradeIndex idx, int nActivationHeight);
 
 /**
+ * Allows modifying the two heights of the PQREADY coinbase rule on regtest
+ * (Consensus::Params::nPQCoinbaseHeight, nPQCoinbaseOnlyHeight; init.cpp reads -pqcoinbaseheight
+ * and -pqcoinbaseonlyheight).
+ */
+void UpdateRegtestPQCoinbaseHeights(int step1Height, int step2Height);
+
+/**
  * Let developers modify the equihash upgrade parameters for testing purposes.
  */
 void UpdateEquihashUpgradeParameters(Consensus::UpgradeIndex idx, unsigned int n, unsigned int k);

@@ -262,6 +262,14 @@ bool AsyncRPCOperation_sendmany::main_impl() {
 
     bool isSingleZaddrOutput = (t_outputs_.size()==0 && z_outputs_.size()==1);
     bool isMultipleZaddrOutput = (t_outputs_.size()==0 && z_outputs_.size()>=1);
+    // The PQREADY coinbase rule, step 2 (doc/pqready.md): from that height no coinbase coin is under the
+    // shielding rule, whatever its script (IsCoinbaseShieldingWaived), so a single transparent from address
+    // spends its mature coinbase to any recipient and makes change like any other coin.
+    bool coinbaseReleased;
+    {
+        LOCK(cs_main);
+        coinbaseReleased = IsPQCoinbaseStep2Active(Params().GetConsensus(), chainActive.Height() + 1);
+    }
     bool isPureTaddrOnlyTx = (isfromtaddr_ && z_outputs_.size() == 0);
     CAmount minersFee = fee_;
     TxValues txValues;
@@ -286,7 +294,7 @@ bool AsyncRPCOperation_sendmany::main_impl() {
         minersFee = fee_;
     } else if (isfromtaddr_) {
         // Only select coinbase if we are spending from a single t-address to a single z-address.
-        if (!useanyutxo_ && isSingleZaddrOutput) {
+        if (!useanyutxo_ && (isSingleZaddrOutput || coinbaseReleased)) {
             bool b = find_utxos(true, txValues);
             if (!b) {
                 throw JSONRPCError(RPC_WALLET_INSUFFICIENT_FUNDS, "Insufficient transparent funds, no UTXOs found for taddr from address." +
@@ -579,7 +587,7 @@ bool AsyncRPCOperation_sendmany::main_impl() {
 
         CReserveKey keyChange(pwalletMain);
         if (change > 0) {
-            if (txValues.selectedUTXOCoinbase) {
+            if (txValues.selectedUTXOCoinbase && !coinbaseReleased) {
                 assert(isSingleZaddrOutput);
                 throw JSONRPCError(RPC_WALLET_ERROR, strprintf(
                     "Change %s not allowed. When shielding coinbase funds, the wallet does not "
@@ -992,15 +1000,18 @@ void AsyncRPCOperation_sendmany::select_pq_inputs(TxValues& txValues, CAmount se
     // Audit A-M2: a coin worth no more than the fee its own input adds is never selected (PQInputMarginalFee).
     const CAmount marginal = PQInputMarginalFee(std::get<CPQKeyID>(fromtaddr_).scheme);
     coins.erase(std::remove_if(coins.begin(), coins.end(), [&](const COutput& o) { return o.Value() <= marginal; }), coins.end());
+    // The PQREADY coinbase rule: from step 1 this address's mature coinbase is under no shielding rule
+    // (IsCoinbaseShieldingWaived at the next height), so it stays among the candidates as any other coin.
+    const bool coinbaseFree = IsCoinbaseShieldingWaived(Params().GetConsensus(), nHeight, GetScriptForDestination(fromtaddr_));
     std::vector<COutput> coinbaseCoins;     // mature coinbase of this address, not yet among the candidates
     CAmount coinbaseValue = 0;
     for (const COutput& c : coins) {
-        if (c.fIsCoinbase) {
+        if (c.fIsCoinbase && !coinbaseFree) {
             coinbaseCoins.push_back(c);
             coinbaseValue += c.Value();
         }
     }
-    coins.erase(std::remove_if(coins.begin(), coins.end(), [](const COutput& o) { return o.fIsCoinbase; }), coins.end());
+    coins.erase(std::remove_if(coins.begin(), coins.end(), [&](const COutput& o) { return o.fIsCoinbase && !coinbaseFree; }), coins.end());
     // Largest first: each post-quantum input costs its full signature in size and fee.
     const auto largestFirst = [](const COutput& i, const COutput& j) -> bool {
         return i.Value() > j.Value();
@@ -1102,7 +1113,7 @@ void AsyncRPCOperation_sendmany::select_pq_inputs(TxValues& txValues, CAmount se
                                false, leftOut(!coinbaseCoins.empty())));
         }
         // A send that spends coinbase makes no change output: what is left over is refused below.
-        const bool spendsCoinbase = std::any_of(selected.begin(), selected.end(), [](const COutput& o) { return o.fIsCoinbase; });
+        const bool spendsCoinbase = !coinbaseFree && std::any_of(selected.begin(), selected.end(), [](const COutput& o) { return o.fIsCoinbase; });
         // Change below the post-quantum dust threshold (priced on the real spend size) goes to the fee, as
         // sendtoaddress does: no dust output is made.
         CAmount dustToFee = 0;

@@ -183,6 +183,8 @@ Use the workspace venv's Python for the functional tests and the devnet.
 | [doc/yellowback-spec.md](doc/yellowback-spec.md) | The YED protocol and its trust statement |
 | [doc/yellowback-review.md](doc/yellowback-review.md) | A review guide to the fork's changes |
 | [doc/yellowback-pq-dos.md](doc/yellowback-pq-dos.md) | Validation cost of post-quantum signatures, measured |
+| [doc/pqready.md](doc/pqready.md) | The PQREADY upgrade and its two-step post-quantum coinbase rule |
+| [doc/pool-operators-pq-payouts.md](doc/pool-operators-pq-payouts.md), [doc/mining-software-pq-addresses.md](doc/mining-software-pq-addresses.md) | Post-quantum payouts: a guide for pool operators and one for mining software developers |
 | [doc/release-notes.md](doc/release-notes.md) | What changes for users on this line |
 | [contrib/yellowback/devnet/README.md](contrib/yellowback/devnet/README.md) | The local test network in full |
 

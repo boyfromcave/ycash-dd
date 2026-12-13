@@ -970,6 +970,11 @@ public:
         consensus.pqFalconHeight = height;
     }
 
+    void SetRegTestPQCoinbaseHeights(int step1Height, int step2Height) {
+        consensus.nPQCoinbaseHeight = step1Height;
+        consensus.nPQCoinbaseOnlyHeight = step2Height;
+    }
+
     void SetRegTestRequireStandard(bool requireStandard) {
         fRequireStandard = requireStandard;
     }
@@ -1108,6 +1113,11 @@ std::string CChainParams::GetYcashFoundersRewardAddressAtIndex(int i) const {
 void UpdateNetworkUpgradeParameters(Consensus::UpgradeIndex idx, int nActivationHeight)
 {
     regTestParams.UpdateNetworkUpgradeParameters(idx, nActivationHeight);
+}
+
+void UpdateRegtestPQCoinbaseHeights(int step1Height, int step2Height)
+{
+    regTestParams.SetRegTestPQCoinbaseHeights(step1Height, step2Height);
 }
 
 // To help debugging, let developers change the equihash parameters for a network upgrade.

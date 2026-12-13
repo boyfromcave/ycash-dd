@@ -86,6 +86,13 @@ WEIGHTS = {
     "wallet_yed_held_guard": 150,       # estimate (2026-11-11): several restarts, three copied wallets
     "wallet_yed_output_guard": 400,     # estimate (2026-11-12): the cancel_limit run, two copied datadirs
     "pqready_presplit_chain": 30,       # measured 2026-12-12 (10 s, laptop): three node starts, 218 recorded blocks replayed twice
+    # The PQREADY coinbase rule's scripts: measured 2026-12-12 on a laptop (66, 62, 45, 155, 18 and 120 s), doubled.
+    "pqready_coinbase":         130,
+    "pqready_coinbase_heights": 125,
+    "pqready_coinbase_scheme":  90,
+    "pqready_coinbase_tag":     310,
+    "pqready_mining_key":       40,
+    "pqready_mining_live":      240,
     "yugen_refuse": 30,                 # measured (2026-11-25): two short node starts, no chain
     "zmq_concurrent_test": 100,         # 45 s stress + the window build (2026-10-11, M-series laptop)
     # Not measured yet: DEFAULT written out (2026-11-11), so the split is unchanged and the audit's
