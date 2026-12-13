@@ -452,7 +452,7 @@ that pays by `getcoinbasetemplatefor` refuses a miner whose address kind is not 
 (a coinbase pays post-quantum addresses only from height <h2>)` (the existing error, code -5, with
 the reason appended).
 
-`rpcversion` is 14 (`YELLOWBACK_RPC_VERSION` in `src/rpc/yellowback.cpp`): this line moves from 11
+`rpcversion` is **14** (`YELLOWBACK_RPC_VERSION` in `src/rpc/yellowback.cpp`): this line moves from 11
 to 14 for these additions, as ycash6 moves from 13 to 14, so every node line reports one number
 (the lead architect's decision of 2026-12-13). 12 and 13 are the Yugen line's steps (the `yugen_*`
 calls and Yugen free movement); this line has no Yugen, never took them, and reports 14 without

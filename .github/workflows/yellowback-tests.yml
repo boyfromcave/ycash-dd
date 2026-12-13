@@ -179,7 +179,10 @@ env:
   # docs/plans/beta3/rpc-contract-delta.md section 4.13).
   # 370c434 (yellowback#80's merge, beta4 P1) adds the generator's beta4 line (rpcversion 11: yed_gettag.version and
   # payoutScheme, docs/plans/beta4/rpc-contract-delta.md section 4.14).
-  WORKSPACE_COMMIT: 370c4347875faa711801ca272f8aac735efe7763
+  # e5a9feb (yellowback#91's merge into upgrade/pqready) adds the generator's pqready line (rpcversion 14: the PQREADY
+  # coinbase rule, docs/plans/pqready/rpc-contract-delta.md section 4.17; no yed_* shape change). This line goes from
+  # 11 to 14 directly: 12 and 13 are the Yugen line's steps, which it never takes.
+  WORKSPACE_COMMIT: e5a9febfb62f3c3bb63271b2f2a9bad058dcfc85
   # The other node line, for the audit's byte-identity check of the golden vectors (same branch name).
   OTHER_LINE_REPO: boyfromcave/ycash6
   # The cargo-audit / cargo-deny releases the agent job installs (audit I-7); bump by PR.
