@@ -10,6 +10,7 @@
 #include "crypto/equihash.h"
 
 #include "tinyformat.h"
+#include "version.h"
 #include "util.h"
 #include "utilstrencodings.h"
 
@@ -614,6 +615,15 @@ public:
         // D-Q-31 exit window, D4 (owner 2026-10-29): 48 blocks, about an hour; mainnet keeps 16,128. The YED
         // module's BOND_MATURITY is the same 48 in the fast column (yellowback/params.cpp TestFastParams).
         consensus.nVaultMinSetMaturity = 48;
+        // The PQREADY coinbase rule on the fast testnet only (PQ-D29, the lead architect 2026-12-13): deployment
+        // 2026-12-14 16:00 UTC at 75 s blocks, step 1 = that height + one day (1,152 blocks), rounded up to a
+        // multiple of 16; step 2 = step 1 + one week (8,064). Both above the tip at the cut (R-13), so every block
+        // already mined stays valid. Mainnet, the other testnet profiles and regtest keep NO_ACTIVATION_HEIGHT.
+        consensus.nPQCoinbaseHeight = 525856;
+        consensus.nPQCoinbaseOnlyHeight = 533920;
+        // RC-3 (PQ-D26): from step 2 this network disconnects peers below the step 2 protocol version, which a
+        // node of this release advertises here (and only here).
+        consensus.nPQCoinbaseOnlyProtocolVersion = PQ_COINBASE_STEP2_PROTOCOL_VERSION;
         nYdfMandateEndHeight = TESTNET_FAST_YDF_MANDATE_END_HEIGHT;
         assert(nYdfMandateEndHeight >= consensus.vUpgrades[Consensus::UPGRADE_YCASH].nActivationHeight);
         pchMessageStart[0] = 0xf7;
