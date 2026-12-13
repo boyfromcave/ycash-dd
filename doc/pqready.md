@@ -452,12 +452,11 @@ that pays by `getcoinbasetemplatefor` refuses a miner whose address kind is not 
 (a coinbase pays post-quantum addresses only from height <h2>)` (the existing error, code -5, with
 the reason appended).
 
-`rpcversion` is **not raised by this change on this line**: it stays 11 (`YELLOWBACK_RPC_VERSION`
-in `src/rpc/yellowback.cpp`), where ycash6 goes from 13 to 14 for the same additions (12 and 13 are
-ycash6's Yugen numbers, which this line never took). Whether this line names the `pqcoinbase`
-object, the `PQReady` upgrades entry and the changed messages with a number of its own is open
-("What differs from ycash6"); until then a client detects the rule by the `pqcoinbase` key itself.
-No `yed_*`, `vault_*` or `set_*` result changes shape. The peer protocol version stays 270200.
+`rpcversion` is 14 (`YELLOWBACK_RPC_VERSION` in `src/rpc/yellowback.cpp`): this line moves from 11
+to 14 for these additions, as ycash6 moves from 13 to 14, so every node line reports one number
+(the lead architect's decision of 2026-12-13). 12 and 13 are the Yugen line's steps (the `yugen_*`
+calls and Yugen free movement); this line has no Yugen, never took them, and reports 14 without
+them. No `yed_*`, `vault_*` or `set_*` result changes shape. The peer protocol version stays 270200.
 
 ### What a pool needs
 
@@ -620,7 +619,7 @@ branch IDs, the heights, the start-up texts and the RPC texts are the same. Not 
 | The start-up schedule rules | inline in `AppInit2` | `PQReadyScheduleError`, called by `AppInit2` (the same rules and texts; a function so the compiled case has a unit test) |
 | The coinbase rule: consensus | `ContextualCheckTransaction` also refuses an Orchard bundle at step 2 | no Orchard: the Sapling outputs only; the three reasons, their order and the exemption are the same code |
 | The coinbase rule: Yugen | bundle payee policy (mempool, template, `getcoinbasetemplatefor`), the `StaleInPool` sweep | none (no Yugen) |
-| The coinbase rule: `rpcversion` | 13 to 14 | stays 11; open |
+| The coinbase rule: `rpcversion` | 13 to 14 | 11 to 14 (no 12 or 13: those are the Yugen steps) |
 | The coinbase rule: where the template is refused | `BlockAssembler::CreateNewBlock`, before anything is built | `CreateNewBlock`, first thing under `cs_main` (the height is not known earlier) |
 | The coinbase rule: a post-quantum `-mineraddress` at start-up | judged where `-mineraddress` is parsed (after `-nuparams`) | let through where `-mineraddress` is parsed (before `-nuparams` on this line) and judged with the step heights, after the schedule is final; the texts are the same. A P2SH `-mineraddress` is refused here with `(a transparent address must be P2PKH; P2SH is not supported)` |
 | The coinbase rule: `-mineraddress` in the local wallet | `IsMine` | `HavePQKey` |
