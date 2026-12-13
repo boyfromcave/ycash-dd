@@ -150,7 +150,9 @@ env:
   # On upgrade/vault since the post-quantum merge: lightwalletd-dd's upgrade/vault (83a154d, rpcversion 9, 10 and 11, beta4;
   # D-9: an older build refuses the node's rpcversion and leaves YellowbackStreamer unregistered).
   # It must be pushed before the nightly resolves it, and it moves with every rpcversion bump.
-  LWD_COMMIT: 83a154d11dd71bcbf749aab58d9614b815347d04
+  # On upgrade/pqready: f751079 (lightwalletd#30's merge into its upgrade/pqready, KnownRPCVersion 14, MinRPCVersion 9),
+  # since this line reports rpcversion 14; 83a154d (11) refuses a node at 14.
+  LWD_COMMIT: f7510796f359623db534ac17c053787d50503a01
   GO_VERSION: 1.24.7
   GO_SHA256: da18191ddb7db8a9339816f3e2b54bdded8047cdc2a5d67059478f8d1595c43f
   # The workspace repository at a commit: the audit runs its contract generator (scripts/extract_spec.py,
@@ -179,7 +181,10 @@ env:
   # docs/plans/beta3/rpc-contract-delta.md section 4.13).
   # 370c434 (yellowback#80's merge, beta4 P1) adds the generator's beta4 line (rpcversion 11: yed_gettag.version and
   # payoutScheme, docs/plans/beta4/rpc-contract-delta.md section 4.14).
-  WORKSPACE_COMMIT: 370c4347875faa711801ca272f8aac735efe7763
+  # e5a9feb (yellowback#91's merge into upgrade/pqready) adds the generator's pqready line (rpcversion 14: the PQREADY
+  # coinbase rule, docs/plans/pqready/rpc-contract-delta.md section 4.17; no yed_* shape change). This line goes from
+  # 11 to 14 directly: 12 and 13 are the Yugen line's steps, which it never takes.
+  WORKSPACE_COMMIT: e5a9febfb62f3c3bb63271b2f2a9bad058dcfc85
   # The other node line, for the audit's byte-identity check of the golden vectors (same branch name).
   OTHER_LINE_REPO: boyfromcave/ycash6
   # The cargo-audit / cargo-deny releases the agent job installs (audit I-7); bump by PR.

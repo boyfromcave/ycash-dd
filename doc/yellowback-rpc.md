@@ -1,4 +1,4 @@
-# Yellowback RPC contract (`yed_*`), rpcversion 11
+# Yellowback RPC contract (`yed_*`), rpcversion 14
 
 This file is the interface between the node (`ycash-dd`) and the wallet application
 (`yecwallet-dd`). Nothing else crosses that boundary. It is written *before* the code it
@@ -15,7 +15,7 @@ example value is `null` is one the text marks *null when …* — the checker ac
 documented type for it. A field the text marks **optional** may be absent, and the checker asserts
 it only in the state the text names. Nothing else may be absent.
 
-**`rpcversion` rule.** `yed_getinfo.rpcversion` is `11` (tag v2, below; the beta3 additions to stock calls took `10`; scheme-visible post-quantum prefixes took `9`, the fee structure `8`, post-quantum owners `7`, in-term claims `6`, the vault upgrade `5`, v3 `3`). Additions (new commands, new fields)
+**`rpcversion` rule.** `yed_getinfo.rpcversion` is `14` (the PQREADY slot and its coinbase rule took `14`, below; `12` and `13` are the Yugen line's steps, which this line never took; tag v2 took `11`, below; the beta3 additions to stock calls took `10`; scheme-visible post-quantum prefixes took `9`, the fee structure `8`, post-quantum owners `7`, in-term claims `6`, the vault upgrade `5`, v3 `3`). Additions (new commands, new fields)
 never bump it; a removal or a shape change does. Phase 8's additions (`yed_estimatesend`,
 `yed_unlockcoin`, `yed_getinfo.lockedOutputs`/`protectedByIndex`, H3/H5/H10) therefore landed
 under `rpcversion = 2`. **v3 bumps to `3` by decision (v3 plan W14), not by the letter of the
@@ -80,10 +80,13 @@ wallet shows before the owner confirms a redeem); `vault-locked` no longer refus
 in term and `claim-not-yet` no longer refuses a claim in term (the threshold decides:
 `claim-not-underwater`). Clients go to `6` with the in-term plan's T4.
 
-**The PQREADY slot and its coinbase rule (no `rpcversion` step on this line; `doc/pqready.md`).** Additions to stock
-calls, under the rule above (additions never bump it): `rpcversion` stays `11` here, where ycash6 moves from 13 to 14 for
-the same additions by decision (12 and 13 are its Yugen numbers, which this line never took), so on this line a client
-detects the rule by the `pqcoinbase` key itself. The peer protocol version is unchanged (270200). `getblocktemplate.pqcoinbase`
+**The PQREADY slot and its coinbase rule (`rpcversion` 14; `doc/pqready.md`).** By decision, not by the letter of the
+rule: no `yed_*`, `vault_*` or `set_*` result changes shape, but a pool has to read the new field before step 2 has a
+height, so the constant (`yed_getinfo.rpcversion`) moves from 11 to 14 and clients accept 14 (lead architect,
+2026-12-13: every node line reports one number for the same contract). This line has no Yugen: `12` and `13` are
+the Yugen line's steps (ycash6 and kogany: the `yugen_*` calls and Yugen free movement), and this line reports 14
+without them; it serves no `yugen_*` call. The peer protocol version is unchanged (270200). Additions to stock calls:
+`getblocktemplate.pqcoinbase`
 and `getcoinbasetemplatefor.pqcoinbase`, the object `{"step": 0|1|2, "step1height": n, "step2height": n}` (integers; a
 height is `-1` where the network has none), **present only on a network that has a step 1 height**;
 `getblockchaininfo.upgrades` gains the entry `50515231` (`"name": "PQReady"`; `ca64035f` on testnet-yb-slow) wherever
@@ -679,7 +682,7 @@ Result of `yed_getinfo`:
 
 ```json
 {
-  "rpcversion": 11,
+  "rpcversion": 14,
   "enabled": true,
   "network": "regtest",
   "height": 331,

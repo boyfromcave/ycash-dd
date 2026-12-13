@@ -227,7 +227,7 @@ coinbase mined there must still be shielded before it is spent, like any other c
 | Item | Change needed? |
 |---|---|
 | Node | Yes: the release that carries PQREADY |
-| `rpcversion` (`yed_getinfo`) | This line reports 11 (the number for this change is not decided yet); `pqcoinbase` is present regardless, so detect the rule by that key |
+| `rpcversion` (`yed_getinfo`) | 14: adds `pqcoinbase` (this line has no Yugen and reports 14 without the `yugen_*` calls of 12 and 13) |
 | Stratum protocol | No |
 | Mining software | No, except clients that validate the login address locally |
 | Pool coinbase builder | Yes: PQ outputs only from step 2 |
