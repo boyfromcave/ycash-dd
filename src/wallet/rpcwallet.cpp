@@ -4440,6 +4440,7 @@ UniValue z_sendmany(const UniValue& params, bool fHelp)
             "\nfor a legacy transparent coinbase until the post-quantum-only coinbase height (step 2), from which a legacy"
             "\naddress's mature coinbase is spent to any recipient, with change; and for a post-quantum coinbase until the"
             "\npost-quantum coinbase height (step 1), from which it is spent as any other coin."
+            "\nA send from ANY_TADDR never spends coinbase UTXOs, at any height."
             "\nBefore step 1 the mature coinbase of a post-quantum from address (a block reward a pool paid to it) is spent only"
             "\nwhen every recipient is shielded and the address's other coins do not cover the send; the amounts must then add"
             "\nup to the selected coins less the fee, and a send that would leave change is refused with that amount in the message."

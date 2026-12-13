@@ -596,7 +596,11 @@ class PQReadyCoinbaseTest(BitcoinTestFramework):
         self.node.lockunspent(False, held)
         w_txid3 = self.node.sendtoaddress(self.node.getnewaddress(), 20)
         self.node.lockunspent(True, held)
-        print('    ACCEPTED  sendtoaddress spending legacy coinbase: %s' % w_txid3)
+        tx3 = self.node.getrawtransaction(w_txid3, 1)
+        cb_in3 = [i for i in tx3['vin']
+                  if 'coinbase' in self.node.decoderawtransaction(self.node.gettransaction(i['txid'])['hex'])['vin'][0]]
+        assert len(cb_in3) > 0, tx3['vin']                  # the send did spend coinbase, not only the 0-conf coins
+        print('    ACCEPTED  sendtoaddress spending legacy coinbase (%d coinbase inputs): %s' % (len(cb_in3), w_txid3))
         # z_sendmany from the legacy address that holds only coinbase: selected now, with change
         w_txid4 = self.wallet_send(cb_addr, taddr1, Decimal('1'))
         tx4 = self.node.getrawtransaction(w_txid4, 1)

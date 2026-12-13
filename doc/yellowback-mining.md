@@ -287,8 +287,8 @@ coinbase height (step 2) the same holds for a legacy transparent reward; `z_shie
 valid at every height.
 
 - **Pay it to an address held in a ycashd or yewd wallet; a YEW app or web address is not suitable.**
-  Before step 1 a coinbase output must be shielded first, to a Sapling address, at the exact amount (the selected
-  rewards less the fee, no change). The YEW phone app and the web wallet cannot do that: they cannot
+  A legacy coinbase output must be shielded first until step 2, and a post-quantum one until step 1, to a Sapling
+  address, at the exact amount (the selected rewards less the fee, no change). The YEW phone app and the web wallet cannot do that: they cannot
   tell that a coin is a coinbase (the light-client coin listing, lightwalletd's `GetAddressUtxos`,
   carries no such flag), so they show the reward as spendable, and the node refuses their sends until
   the coin is 100 blocks deep and the send has only shielded recipients and no change.

@@ -1,7 +1,7 @@
 # Mining pools and post-quantum payouts
 
-**Status:** Pre-release. Applies to the PQREADY upgrade in ycashd 6.25.0 (beta). Heights are not yet set on any
-public network; details may change before they are announced.
+**Status:** Pre-release. Applies to the PQREADY upgrade in ycashd v4.5.0 of the v4.5.0 node line (`upgrade/pqready`,
+pre-release). Heights are not yet set on any public network; details may change before they are announced.
 
 This guide is for operators of Ycash mining pools.
 
@@ -81,14 +81,13 @@ as `scriptPubKey`.
 `getcoinbasetemplatefor "<address>" {"previousblockhash": "<hex>", "txids": ["<hex>", ...]}` builds a complete
 coinbase for one address. From step 2 it accepts PQ addresses only.
 
-### Development fund and Yugen bundles
+### Development fund
 
 The optional development-fund output (`-ydf`) pays a script that is not PQ. The node's own coinbase leaves it out from
 step 2, and `getcoinbasetemplatefor` then reports `"fund": 0`. A self-built coinbase must leave it out too.
 
-Yugen bundles pay their provers in coinbase outputs, so those payees must be PQ from step 2. From step 2 the node's
-mempool refuses a bundle with a payee that is not PQ, and when the chain reaches step 2 it removes the ones it
-accepted before, so its templates never include one and a corrected bundle can take their place.
+This node line has no Yugen, so it has no Yugen bundle payee rule. (On the 6.x node line, ycashd 6.25.0, Yugen
+bundles pay their provers in coinbase outputs and the mempool rule for their payees applies there.)
 
 ## Miner payout addresses
 
@@ -210,7 +209,7 @@ and payments. It has no step heights; a testnet schedule for the steps has not b
 | Item | Change needed? |
 |---|---|
 | Node | Yes: the release that carries PQREADY |
-| `rpcversion` (`yed_getinfo`) | 14: adds `pqcoinbase` |
+| `rpcversion` (`yed_getinfo`) | This line reports 11 (the number for this change is not decided yet); `pqcoinbase` is present regardless, so detect the rule by that key |
 | Stratum protocol | No |
 | Mining software | No, except clients that validate the login address locally |
 | Pool coinbase builder | Yes: PQ outputs only from step 2 |

@@ -248,10 +248,8 @@ class PQReadyMiningLiveTest(BitcoinTestFramework):
         node.generate(STEP2 - 2)
         try:
             node.encryptwallet('pqready')
-        except JSONRPCException as e:
-            print('    SKIP: this build does not encrypt a wallet (%s)' % e.error['message'][:120])
-            self.stop(node, 4)
-            return
+        except JSONRPCException as e:            # the only test of the step-2 fallback: a failure here is a failure
+            raise AssertionError('encryptwallet failed: %s' % e.error['message'])
         wait_bitcoinds()                      # encryptwallet stops the node
         bitcoind_processes.clear()
         self.nodes = [n for n in self.nodes if n is not node]

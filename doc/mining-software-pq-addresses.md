@@ -1,7 +1,7 @@
 # Post-quantum payout addresses: a guide for mining software developers
 
-**Status:** Pre-release. Applies to the PQREADY upgrade in ycashd 6.25.0 (beta). Heights are not yet set on any
-public network; details may change before they are announced.
+**Status:** Pre-release. Applies to the PQREADY upgrade in ycashd v4.5.0 of the v4.5.0 node line (`upgrade/pqready`,
+pre-release). Heights are not yet set on any public network; details may change before they are announced.
 
 This guide is for developers of stratum miners and of any software that builds a Ycash coinbase transaction.
 
