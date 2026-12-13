@@ -188,6 +188,24 @@ an inactive-scheme output, in either order, is refused with `bad-cb-pq-scheme-in
 failure is a consensus failure of the block (DoS 100). Before step 1 none of the three applies: a
 coinbase may pay a PQ key-hash script of an inactive scheme, as it could since PQREADY.
 
+**Known differences in reject reason (both nodes refuse the block).** The order above holds among
+the three checks. Against the block's other rules, ycashd and koganyd can name different reasons
+(as on ycash6, whose `doc/pqready.md` keeps the same list):
+
+- A block whose coinbase breaks this rule and that also breaks a rule ycashd checks earlier: a
+  `CheckBlock` / `CheckTransaction` rule for any of its transactions (`bad-txns-inputs-duplicate`,
+  `bad-cb-length`, `bad-blk-sigops`, `bad-blk-length`, ...) or the coinbase's version and expiry
+  tests. ycashd names the earlier rule; koganyd names this one.
+- A coinbase with a wrong height in its scriptSig that also breaks this rule: koganyd names the
+  height rule (it needs the height to choose this rule); ycashd checks the height afterwards
+  (`ContextualCheckBlock` runs `ContextualCheckTransaction` over the block's transactions before
+  `bad-cb-height`) and names this rule.
+
+From step 1, a coinbase with a Sapling output that does not decrypt and a breach of this rule gives
+`bad-cb-output-desc-invalid-ct` on both. ycash6's third difference (an Orchard bundle at step 2) does
+not arise on this line: v4.5.0 has no Orchard and no v5 transaction. Nor does ycash6's known
+difference in mempool policy, which concerns Yugen bundles: this line has no Yugen.
+
 **A transaction in a block at height `h` that spends a coinbase output** (on a network where
 coinbase must be shielded) and has a transparent output is refused with
 `bad-txns-coinbase-spend-has-transparent-outputs` unless, for every coinbase output it spends:

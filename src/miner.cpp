@@ -42,6 +42,7 @@
 #include <boost/thread.hpp>
 #include <boost/tuple/tuple.hpp>
 #ifdef ENABLE_MINING
+#include <atomic>
 #include <functional>
 #endif
 #include <mutex>
@@ -173,6 +174,25 @@ void RefreshMinerAddress(MinerAddress& minerAddr, int nHeight, const Consensus::
     MinerAddress fresh;
     GetMainSignals().AddressForMining(fresh);
     if (std::visit(IsValidMinerAddress(), fresh)) minerAddr = fresh;
+}
+
+static std::atomic<uint64_t> g_minerWalletStatus{0};
+
+void NotifyMinerWalletStatusChanged()
+{
+    ++g_minerWalletStatus;
+}
+
+void RefreshMinerAddress(MinerAddress& minerAddr, const CBlockIndex* tip, const Consensus::Params& consensus,
+                         MinerAddressRefreshGate& gate)
+{
+    // Read before resolving: a lock or unlock during the call is seen on the next one.
+    const uint64_t walletStatus = g_minerWalletStatus.load();
+    if (gate.resolved && gate.tip == tip->GetBlockHash() && gate.walletStatus == walletStatus) return;
+    gate.resolved = true;
+    gate.tip = tip->GetBlockHash();
+    gate.walletStatus = walletStatus;
+    RefreshMinerAddress(minerAddr, tip->nHeight + 1, consensus);
 }
 
 class AddFundingStreamValueToTx
@@ -899,6 +919,7 @@ void static BitcoinMiner(const CChainParams& chainparams)
             throw std::runtime_error("No miner address available (mining requires a wallet or -mineraddress)");
         }
         std::string lastRefusal;   // the PQREADY coinbase rule's refusal of the address, while it lasts
+        MinerAddressRefreshGate refreshGate;   // the tip and lock state the address was last resolved against
 
         while (true) {
             if (chainparams.MiningRequiresPeers()) {
@@ -937,11 +958,12 @@ void static BitcoinMiner(const CChainParams& chainparams)
             LogPrint("pow", "Using Equihash solver \"%s\" with n = %u, k = %u\n", solver, n, k);
 
             // The mining address is resolved again where the next block cannot pay the one in hand
-            // (RefreshMinerAddress), under cs_main so that the template is built on the tip it was resolved for.
+            // (RefreshMinerAddress), under cs_main so that the template is built on the tip it was resolved for,
+            // and only when the tip or the wallet's lock state has changed since it was last resolved.
             unique_ptr<CBlockTemplate> pblocktemplate;
             try {
                 LOCK(cs_main);
-                RefreshMinerAddress(minerAddress, chainActive.Height() + 1, chainparams.GetConsensus());
+                RefreshMinerAddress(minerAddress, chainActive.Tip(), chainparams.GetConsensus(), refreshGate);
                 pblocktemplate.reset(CreateNewBlock(chainparams, minerAddress));
             } catch (const std::runtime_error& e) {
                 // The PQREADY coinbase rule refuses this address at the next height (a wallet that is locked
