@@ -115,7 +115,8 @@ Mining rewards move to post-quantum addresses in two steps, each at a height of 
 (PQREADY plan PQ-D3..PQ-D6, PQ-D11..PQ-D13, PQ-D22; the decision record
 `docs/plans/pqready/decision-coinbase-to-pq-2026-12-12.md`). The heights are consensus parameters,
 `nPQCoinbaseHeight` and `nPQCoinbaseOnlyHeight` (`src/consensus/params.h`), not upgrades: no branch
-ID, no epoch. **No public network has either height.** A network with no step 2 height never
+ID, no epoch. **Only the fast testnet has them** (step 1 at 527,008, step 2 at 535,072); mainnet
+and the slow and legacy testnets have neither. A network with no step 2 height never
 enforces step 2. The span between the two is the grace period.
 
 **A coinbase-eligible post-quantum script** (`IsPQCoinbaseScript`, `src/main.cpp`) is one of a short
@@ -365,8 +366,8 @@ PQREADY is refused this way.
 run with such a release past a step height, and started again with this one, finds the record
 unchanged and keeps, with no message, the blocks the older release accepted without the rule. After
 running a release without the rule past step 1 (or past a changed height), start this one with
-`-reindex`. No public network has a step height today, so no deployed node can be in that state;
-before one is set the release notes say so.
+`-reindex`. Only the fast testnet has step heights (527,008 and 535,072), and every node there must
+run this release before step 1, so no deployed node should be in that state.
 
 **A constraint on closing Sapling to deposits.** Until step 2 a legacy coinbase coin can only move
 into a shielded pool, and that pool is Sapling (on ycash6 too: Yugen refuses coinbase coins as

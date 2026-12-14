@@ -27,14 +27,21 @@ and rules as ycash6. Mainnet and the normal testnet have no PQREADY or Vault hei
 - **The miner's payout address** (#241, #242): the mining thread re-resolves its payout address
   only when the tip or the wallet's lock state changes, so a locked wallet no longer churns its
   key pool; `doc/pqready.md` lists the known reject-reason differences against koganyd.
-- **Fast-testnet heights** (testnet-yb-fast, #243): PQREADY shares Vault's 510,400 there; coinbase step 1 at **525,856** and step 2 at
-  **533,920**, the same heights as ycash6 and kogany. From step 1 the fast testnet disconnects
-  peers below protocol version **270300**, and this node advertises 270300 there only; every
-  fast-testnet node must run this release before step 1. Mainnet, the slow and legacy testnets and
-  regtest keep their protocol version and minimum.
-- **No Sapling withdraw-only on this line.** ycash6 adds a fast-testnet Sapling withdraw-only height
-  (535,072, above step 2); ycash-dd carries no such rule, and the pairing compare skips that field
-  on this line (#246 checks it strictly where a line carries it).
+- **Fast-testnet heights** (testnet-yb-fast, #243, re-cut in #247): PQREADY shares Vault's
+  510,400 there; coinbase step 1 at **527,008** and step 2 at **535,072**, the same heights as
+  ycash6 and kogany (whose Yugen height there is 513,488; this line has no Yugen). From step 1 the
+  fast testnet disconnects peers below protocol version **270300**, and this node advertises 270300
+  there only; every fast-testnet node must run this release before step 1. Mainnet, the slow and
+  legacy testnets and regtest keep their protocol version and minimum.
+
+### Known issue
+
+- **A Sapling send right after a block can be refused** with
+  `bad-txns-sapling-duplicate-nullifier`. For a second or two after a block connects, the
+  wallet has not yet seen that block and can offer a note it just spent. The node refuses the
+  transaction, so nothing is lost and nothing reaches the network; the same send retried a second
+  or two later succeeds. The behaviour is inherited from upstream zcashd and is present in earlier
+  releases; a fix is planned for a later release.
 
 Changes in 6.24.1-beta6 (ycash-dd tag `vault-params/v6.24.1-beta6`)
 -------------------------------------------------------------------
