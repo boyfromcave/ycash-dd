@@ -616,11 +616,11 @@ public:
         // module's BOND_MATURITY is the same 48 in the fast column (yellowback/params.cpp TestFastParams).
         consensus.nVaultMinSetMaturity = 48;
         // The PQREADY coinbase rule on the fast testnet only (PQ-D29, the lead architect 2026-12-13): deployment
-        // 2026-12-14 16:00 UTC at 75 s blocks, step 1 = that height + one day (1,152 blocks), rounded up to a
+        // 2026-12-15 16:00 UTC at 75 s blocks, step 1 = that height + one day (1,152 blocks), rounded up to a
         // multiple of 16; step 2 = step 1 + one week (8,064). Both above the tip at the cut (R-13), so every block
         // already mined stays valid. Mainnet, the other testnet profiles and regtest keep NO_ACTIVATION_HEIGHT.
-        consensus.nPQCoinbaseHeight = 525856;
-        consensus.nPQCoinbaseOnlyHeight = 533920;
+        consensus.nPQCoinbaseHeight = 527008;
+        consensus.nPQCoinbaseOnlyHeight = 535072;
         // RC-3 (PQ-D26, the lead architect 2026-12-13): from step 1 this network disconnects peers below the PQ
         // coinbase protocol version, which a node of this release advertises here (and only here).
         consensus.nPQCoinbaseProtocolVersion = PQ_COINBASE_PROTOCOL_VERSION;
