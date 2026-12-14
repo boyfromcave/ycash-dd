@@ -4,6 +4,45 @@ release-notes at release time)
 Notable changes
 ===============
 
+Changes in 6.25.0-beta6 (ycash-dd tag `vault-params/v6.25.0-beta6`)
+-------------------------------------------------------------------
+
+This tag pairs with ycashd 6.25.0-beta6, the first release of ycash6's PQREADY line (6.25.x,
+`upgrade/pqready`). This node line does not implement Yugen and carries the same Vault parameters
+and rules as ycash6. Mainnet and the normal testnet have no PQREADY or Vault height.
+
+- **The PQREADY slot** (#237): a network upgrade directly before Vault (branch ID `50515231`;
+  testnet-yb-slow `ca64035f`). Post-quantum signatures (`OP_CHECKPQSIG`, both schemes), the
+  post-quantum addresses and the v4-only rule now gate on PQREADY; the vault opcodes, CSV and the YED
+  module stay with Vault. Regtest and devnets activate it with `-nuparams=50515231:<h>`; a Vault
+  height alone implies PQREADY at the same height. `doc/pqready.md` has the details.
+- **Coinbase to post-quantum addresses, in two steps** (#238, #239). Step 1: a coinbase may pay a
+  post-quantum address, and such an output is exempt from forced shielding. Step 2: every value
+  output of a coinbase must pay a post-quantum address; `-mineraddress` must then be a post-quantum
+  address, and the wallet makes its own post-quantum mining key.
+- **`rpcversion` 14** (#240), as on ycash6 and kogany: `getblocktemplate` and
+  `getcoinbasetemplatefor` carry a `pqcoinbase` object and `getblockchaininfo` lists the `PQReady`
+  upgrade. This line has no Yugen, so the Yugen-line steps 12 and 13 (the `yugen_*` calls) are not
+  served. No `yed_*`, `vault_*` or `set_*` reply changes shape.
+- **The miner's payout address** (#241, #242): the mining thread re-resolves its payout address
+  only when the tip or the wallet's lock state changes, so a locked wallet no longer churns its
+  key pool; `doc/pqready.md` lists the known reject-reason differences against koganyd.
+- **Fast-testnet heights** (testnet-yb-fast, #243, re-cut in #247): PQREADY shares Vault's
+  510,400 there; coinbase step 1 at **527,008** and step 2 at **535,072**, the same heights as
+  ycash6 and kogany (whose Yugen height there is 513,488; this line has no Yugen). From step 1 the
+  fast testnet disconnects peers below protocol version **270300**, and this node advertises 270300
+  there only; every fast-testnet node must run this release before step 1. Mainnet, the slow and
+  legacy testnets and regtest keep their protocol version and minimum.
+
+### Known issue
+
+- **A Sapling send right after a block can be refused** with
+  `bad-txns-sapling-duplicate-nullifier`. For a second or two after a block connects, the
+  wallet has not yet seen that block and can offer a note it just spent. The node refuses the
+  transaction, so nothing is lost and nothing reaches the network; the same send retried a second
+  or two later succeeds. The behaviour is inherited from upstream zcashd and is present in earlier
+  releases; a fix is planned for a later release.
+
 Changes in 6.24.1-beta6 (ycash-dd tag `vault-params/v6.24.1-beta6`)
 -------------------------------------------------------------------
 
