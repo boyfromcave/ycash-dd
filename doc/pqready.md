@@ -378,8 +378,9 @@ into a shielded pool, and that pool is Sapling (on ycash6 too: Yugen refuses coi
 deposit inputs). If Sapling stopped taking deposits before step 2, or on a network with no
 step 2 height, legacy transparent coinbase would have no valid spend until step 2. The schedule
 rule for that work, already the decided order: **Sapling's withdraw-only height is not below the
-step 2 height, and requires one.** No code enforces it yet; the withdraw-only change is ycash6's (it
-comes with Yugen) and adds the start-up refusal beside the ones above.
+step 2 height, and requires one.** This line has no withdraw-only height and enforces nothing here;
+the withdraw-only change is ycash6's (it comes with Yugen, and kogany matches it), which sets W at
+535,072 on the fast testnet, above step 2, and adds the start-up refusal beside the ones above.
 
 **The wallet.** Before step 1 a post-quantum address's mature coinbase is shielded with
 `z_shieldcoinbase` from that address (or `z_sendmany` to shielded recipients with no change). From
