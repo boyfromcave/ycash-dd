@@ -46,7 +46,6 @@ wallet-built transactions.
     BITCOIND=<ycashd> python qa/rpc-tests/pqready_then_vault.py --portseed=<n> [--gap=<n>]
 """
 
-import os
 import time
 from decimal import Decimal
 from io import BytesIO
@@ -62,7 +61,7 @@ from test_framework import pq
 from test_framework import vault as v
 from test_framework import yellowback_model as ym
 from test_framework.vault_harness import ACTIVATION, COIN, FEE, OWNER, OWNER_KEY
-from test_framework.yellowback_util import YCASH_CANOPY_BRANCH_ID, YCASH_UPGRADE_ARGS, mine_block_raw
+from test_framework.yellowback_util import YCASH_CANOPY_BRANCH_ID, YCASH_UPGRADE_ARGS, debug_log_contains, mine_block_raw
 from vault_pq import VaultPQTest
 
 CANOPY = YCASH_CANOPY_BRANCH_ID
@@ -293,8 +292,9 @@ class PQReadyThenVaultTest(VaultPQTest):
             except JSONRPCException as e:
                 # v4.5.0: the wallet answers with CommitTransaction's general text; the mempool's reason is in the log.
                 assert 'The transaction was rejected' in e.error['message'], e.error['message']
-                with open(os.path.join(self.options.tmpdir, 'node0', 'regtest', 'debug.log'), encoding='utf8', errors='replace') as log:
-                    assert 'AcceptToMemoryPool(): transaction is expiring soon' in log.read(), 'the node log does not name tx-expiring-soon'
+                # The log writer is non-blocking: the line can land after the RPC returns, so wait for it.
+                assert debug_log_contains(self.options.tmpdir, 0, 'AcceptToMemoryPool(): transaction is expiring soon'), \
+                    'the node log does not name tx-expiring-soon'
                 print('    refused   sendtoaddress to the post-quantum address (expiring soon, by the log): %s' % e.error['message'])
         else:
             wtx = self.node.sendtoaddress(addr, Decimal('1.5'))
