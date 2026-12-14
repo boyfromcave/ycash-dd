@@ -126,6 +126,11 @@ class YellowbackStockParityTest(BitcoinTestFramework):
             assert_equal((label, k, ia[k]), (label, k, ib[k]))
         if template:
             ta, tb = a.getblocktemplate(), b.getblocktemplate()
+            # pqcoinbase is the fork's addition to getblocktemplate (PQREADY, #238, src/rpc/mining.cpp): present
+            # wherever the network has a post-quantum coinbase step 1 height, which on regtest defaults to
+            # PQREADY's height (implied here by the vault -nuparams). v4.5.0 has no such key. Dropped on both sides.
+            ta.pop('pqcoinbase', None)
+            tb.pop('pqcoinbase', None)
             assert_equal((label, sorted(ta.keys())), (label, sorted(tb.keys())))
             assert_equal((label, ta['mutable']), (label, tb['mutable']))
             for k in sorted(set(ta) - GBT_VOLATILE):
