@@ -24,13 +24,17 @@ and rules as ycash6. Mainnet and the normal testnet have no PQREADY or Vault hei
   `getcoinbasetemplatefor` carry a `pqcoinbase` object and `getblockchaininfo` lists the `PQReady`
   upgrade. This line has no Yugen, so the Yugen-line steps 12 and 13 (the `yugen_*` calls) are not
   served. No `yed_*`, `vault_*` or `set_*` reply changes shape.
-- **Fast-testnet heights** (testnet-yb-fast, #243): coinbase step 1 at **525,856** and step 2 at
+- **The miner's payout address** (#241, #242): the mining thread re-resolves its payout address
+  only when the tip or the wallet's lock state changes, so a locked wallet no longer churns its
+  key pool; `doc/pqready.md` lists the known reject-reason differences against koganyd.
+- **Fast-testnet heights** (testnet-yb-fast, #243): PQREADY shares Vault's 510,400 there; coinbase step 1 at **525,856** and step 2 at
   **533,920**, the same heights as ycash6 and kogany. From step 1 the fast testnet disconnects
   peers below protocol version **270300**, and this node advertises 270300 there only; every
   fast-testnet node must run this release before step 1. Mainnet, the slow and legacy testnets and
   regtest keep their protocol version and minimum.
 - **No Sapling withdraw-only on this line.** ycash6 adds a fast-testnet Sapling withdraw-only height
-  (535,072); ycash-dd carries no such rule, and the pairing compare skips that field.
+  (535,072, above step 2); ycash-dd carries no such rule, and the pairing compare skips that field
+  on this line (#246 checks it strictly where a line carries it).
 
 Changes in 6.24.1-beta6 (ycash-dd tag `vault-params/v6.24.1-beta6`)
 -------------------------------------------------------------------
