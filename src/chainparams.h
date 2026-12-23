@@ -176,6 +176,12 @@ void UpdateNetworkUpgradeParameters(Consensus::UpgradeIndex idx, int nActivation
 void UpdateRegtestPQCoinbaseHeights(int step1Height, int step2Height);
 
 /**
+ * Allows modifying the beta7 post-quantum feature parameters on regtest (Consensus::Params::nPQFeaturesUseHeight,
+ * nPQFeaturesProtocolVersion; init.cpp reads -pqfeaturesuseheight and -pqfeaturesprotocolversion).
+ */
+void UpdateRegtestPQFeatures(int useHeight, int protocolVersion);
+
+/**
  * Let developers modify the equihash upgrade parameters for testing purposes.
  */
 void UpdateEquihashUpgradeParameters(Consensus::UpgradeIndex idx, unsigned int n, unsigned int k);

@@ -4,6 +4,16 @@ release-notes at release time)
 Notable changes
 ===============
 
+Next release (beta7), changes since 6.25.0-beta6
+------------------------------------------------
+
+- **`rpcversion` is 15. Update the clients too**: YecWallet, YEW and lightwalletd of 6.25.0-beta6 accept at most 14 and
+  refuse this node's Yellowback.
+- `getblockchaininfo` has a new object `pqfeatures` on a network with a PQREADY height: which of shared signatures and Falcon
+  multisig the node has and whether a wallet may use them in the next block (doc/yellowback-rpc.md). This line never has Bonsai.
+- **The fast testnet's peer protocol version is 270400**, advertised at once. From the block before the first-use height of the
+  new features, nodes of the fast testnet disconnect peers below it. Mainnet keeps 270200 and has no new minimum.
+
 Changes in 6.25.0-beta6 (ycash-dd tag `vault-params/v6.25.0-beta6`)
 -------------------------------------------------------------------
 

@@ -624,6 +624,10 @@ public:
         // RC-3 (PQ-D26, the lead architect 2026-12-13): from step 1 this network disconnects peers below the PQ
         // coinbase protocol version, which a node of this release advertises here (and only here).
         consensus.nPQCoinbaseProtocolVersion = PQ_COINBASE_PROTOCOL_VERSION;
+        // The beta7 post-quantum features: advertised at once, asked of peers from nPQFeaturesUseHeight on. That
+        // height is set at the release cut; until then there is no minimum of 270400 and the release guard
+        // (qa/yellowback-release-heights.sh, R12) refuses this tree.
+        consensus.nPQFeaturesProtocolVersion = PQ_FEATURES_PROTOCOL_VERSION;
         nYdfMandateEndHeight = TESTNET_FAST_YDF_MANDATE_END_HEIGHT;
         assert(nYdfMandateEndHeight >= consensus.vUpgrades[Consensus::UPGRADE_YCASH].nActivationHeight);
         pchMessageStart[0] = 0xf7;
@@ -985,6 +989,11 @@ public:
         consensus.nPQCoinbaseOnlyHeight = step2Height;
     }
 
+    void SetRegTestPQFeatures(int useHeight, int protocolVersion) {
+        consensus.nPQFeaturesUseHeight = useHeight;
+        consensus.nPQFeaturesProtocolVersion = protocolVersion;
+    }
+
     void SetRegTestRequireStandard(bool requireStandard) {
         fRequireStandard = requireStandard;
     }
@@ -1128,6 +1137,11 @@ void UpdateNetworkUpgradeParameters(Consensus::UpgradeIndex idx, int nActivation
 void UpdateRegtestPQCoinbaseHeights(int step1Height, int step2Height)
 {
     regTestParams.SetRegTestPQCoinbaseHeights(step1Height, step2Height);
+}
+
+void UpdateRegtestPQFeatures(int useHeight, int protocolVersion)
+{
+    regTestParams.SetRegTestPQFeatures(useHeight, protocolVersion);
 }
 
 // To help debugging, let developers change the equihash parameters for a network upgrade.

@@ -92,6 +92,7 @@ WEIGHTS = {
     "pqready_coinbase_scheme":  90,
     "pqready_coinbase_tag":     310,
     "pqready_mining_key":       40,
+    "pq_features_peer_minimum":  90,
     "pqready_mining_live":      240,
     "yugen_refuse": 30,                 # measured (2026-11-25): two short node starts, no chain
     "zmq_concurrent_test": 100,         # 45 s stress + the window build (2026-10-11, M-series laptop)
