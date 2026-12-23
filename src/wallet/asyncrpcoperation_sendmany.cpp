@@ -260,6 +260,12 @@ bool AsyncRPCOperation_sendmany::main_impl() {
 
     assert(isfromtaddr_ != isfromzaddr_);
 
+    // A block may have connected since the call: select from a wallet that knows it. No lock is held here.
+    WaitForWalletNotified();
+    if (isfromtaddr_) {
+        EnsureWalletIsUnlocked();   // it can lock during the wait; a zaddr's key was read by the constructor
+    }
+
     bool isSingleZaddrOutput = (t_outputs_.size()==0 && z_outputs_.size()==1);
     bool isMultipleZaddrOutput = (t_outputs_.size()==0 && z_outputs_.size()>=1);
     // The PQREADY coinbase rule, step 2 (doc/pqready.md): from that height no coinbase coin is under the

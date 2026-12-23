@@ -215,6 +215,12 @@ bool AsyncRPCOperation_mergetoaddress::main_impl()
 {
     assert(isToTaddr_ != isToZaddr_);
 
+    // A block may have connected since the call: read the witnesses of a wallet that knows it. No lock is held here.
+    WaitForWalletNotified();
+    if (!utxoInputs_.empty()) {
+        EnsureWalletIsUnlocked();   // it can lock during the wait; the notes' keys came with the call
+    }
+
     bool isPureTaddrOnlyTx = (sproutNoteInputs_.empty() && saplingNoteInputs_.empty() && isToTaddr_);
     CAmount minersFee = fee_;
 

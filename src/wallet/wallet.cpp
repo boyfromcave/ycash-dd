@@ -1384,6 +1384,18 @@ bool CWallet::IsSpent(const uint256& hash, unsigned int n) const
         if (mit != mapWallet.end() && mit->second.GetDepthInMainChain() >= 0)
             return true; // Spent
     }
+    // Wallets learn of connected blocks asynchronously (ThreadNotifyWallets). Between a block
+    // that mines one of our spends being connected and the wallet being notified of it, the
+    // spend is in neither the mempool nor (for the wallet) a block, so it reads as conflicted
+    // and the coin as unspent. If the chain's UTXO set no longer holds the coin, it is spent,
+    // unless the coin is an output of a mempool transaction (unconfirmed, so never in the UTXO set).
+    if (range.first != range.second && pcoinsTip != nullptr) {
+        AssertLockHeld(cs_main);
+        CCoins coins;
+        if ((!pcoinsTip->GetCoins(hash, coins) || !coins.IsAvailable(n)) && !mempool.exists(hash)) {
+            return true;
+        }
+    }
     return false;
 }
 
@@ -1425,6 +1437,10 @@ bool CWallet::IsSproutSpent(const uint256& nullifier) const {
             return true; // Spent
         }
     }
+    // As in IsSpent: a known spender mined in a block the wallet is not yet notified of.
+    if (range.first != range.second && pcoinsTip != nullptr && pcoinsTip->GetNullifier(nullifier, SPROUT)) {
+        return true;
+    }
     return false;
 }
 
@@ -1461,6 +1477,10 @@ bool CWallet::IsSaplingSpent(const uint256& nullifier) const {
         if (mit != mapWallet.end() && mit->second.GetDepthInMainChain() >= 0) {
             return true; // Spent
         }
+    }
+    // As in IsSpent: a known spender mined in a block the wallet is not yet notified of.
+    if (range.first != range.second && pcoinsTip != nullptr && pcoinsTip->GetNullifier(nullifier, SAPLING)) {
+        return true;
     }
     return false;
 }
