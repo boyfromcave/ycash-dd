@@ -1,0 +1,14 @@
+{
+ "bucket": "medium",
+ "sla_days": 90,
+ "findings": [
+  {
+   "fingerprint": "880febc5333fc21f",
+   "rule": "python.lang.security.audit.dangerous-subprocess-use-tainted-env-args",
+   "path": "qa/rpc-tests/pq_features_peer_minimum.py",
+   "line": 131,
+   "first_seen": "2026-12-23",
+   "due": "2027-03-23"
+  }
+ ]
+}
