@@ -44,6 +44,12 @@ enum UpgradeIndex : uint32_t {
     // branch ID (each network's own, NetworkUpgrade::nBranchId) and the one-time difficulty reset
     // (pow.cpp). Mainnet and regtest never set a height for it.
     UPGRADE_SHADOW,
+    // PQREADY: the post-quantum transparent signatures (OP_CHECKPQSIG, both schemes; TX_PQPKH,
+    // TX_PQCHANNEL and their addresses), which rode UPGRADE_VAULT until the split. Directly before
+    // Vault: Vault requires it at or below its own height, and where the two share a height the
+    // epoch is Vault's (CurrentEpoch() takes the highest active index), so this slot's branch ID
+    // is then in force at no height. Like Vault it activates without NU5.
+    UPGRADE_PQREADY,
     // Ycash vault primitive (docs/plans/yellowback-upgrade-plan.md §15.1). Activates without NU5,
     // which Ycash never activates; CurrentEpoch() takes the highest active index.
     UPGRADE_VAULT,
@@ -262,14 +268,61 @@ struct Params {
     bool fCoinbaseMustBeShielded = false;
 
     /**
-     * The height from which OP_CHECKPQSIG scheme 0x02 (FN-DSA-512) is admitted, with UPGRADE_VAULT
+     * The height from which OP_CHECKPQSIG scheme 0x02 (FN-DSA-512) is admitted, with UPGRADE_PQREADY
      * active (IsPQFalconActive; GetVaultScriptFlags adds SCRIPT_VERIFY_PQ_FALCON). 0 on mainnet and
-     * testnet: Falcon from day one, active exactly with UPGRADE_VAULT (docs/plans/yellowback-quantum-plan.md
+     * testnet: Falcon from day one, active exactly with UPGRADE_PQREADY (docs/plans/yellowback-quantum-plan.md
      * D-Q-2, owner 2026-10-10; §4.8; quantum spec R-A2: a height, so every node switches at the same block
      * and a reindex applies the rule only from it). Regtest: NO_ACTIVATION_HEIGHT (this default) unless
      * -pqfalconheight=<h>, or -pqfalcon=1 for height 0.
      */
     int pqFalconHeight = NetworkUpgrade::NO_ACTIVATION_HEIGHT;
+
+    /**
+     * The PQREADY coinbase rule, step 1 (PQREADY plan PQ-D4, PQ-D22; IsPQCoinbaseStep1Active): the
+     * height from which a transaction that spends a coinbase output paying a coinbase-eligible
+     * post-quantum script (IsPQCoinbaseScript) is exempt from fCoinbaseMustBeShielded. A height of
+     * its own, not an upgrade: no branch ID, no epoch. From the same height a coinbase output that
+     * carries value may not pay such a script whose scheme is not active at the block's height
+     * (IsPQCoinbaseSchemeInactive, bad-cb-pq-scheme-inactive). Never below UPGRADE_PQREADY's height
+     * (init.cpp). NO_ACTIVATION_HEIGHT (this default) on mainnet and the slow and legacy testnets;
+     * the fast testnet sets 527,008 (chainparams.cpp CTestNetFastParams).
+     * Regtest: UPGRADE_PQREADY's height unless -pqcoinbaseheight=<h>.
+     */
+    int nPQCoinbaseHeight = NetworkUpgrade::NO_ACTIVATION_HEIGHT;
+
+    /**
+     * The PQREADY coinbase rule, step 2 (PQ-D5, PQ-D11, PQ-D12, PQ-D13, PQ-D22;
+     * IsPQCoinbaseStep2Active): the height from which every value-carrying coinbase output must pay
+     * a coinbase-eligible post-quantum script and a coinbase has no shielded output, and from which
+     * fCoinbaseMustBeShielded binds no coinbase coin. Strictly above nPQCoinbaseHeight and never
+     * without it (init.cpp). NO_ACTIVATION_HEIGHT (this default): the network never enforces step 2.
+     * The fast testnet sets 535,072 (chainparams.cpp CTestNetFastParams).
+     * Regtest: -pqcoinbaseonlyheight=<h>.
+     */
+    int nPQCoinbaseOnlyHeight = NetworkUpgrade::NO_ACTIVATION_HEIGHT;
+
+    /**
+     * The minimum peer protocol version from nPQCoinbaseHeight (step 1) on (pqready plan PQ-D26, RC-3; the lead
+     * architect 2026-12-13: at step 1, so pre-PQREADY nodes drop off before they could split on an unshielded
+     * post-quantum coinbase spend), and the
+     * version this node advertises on such a network (net.cpp PushVersion). 0 (this default): none, the
+     * node advertises PROTOCOL_VERSION and holds peers to the current epoch's version only. Set on the fast
+     * testnet alone (PQ_COINBASE_PROTOCOL_VERSION); mainnet, the other testnets and regtest keep 0.
+     * Not a consensus rule: a peer-selection rule, as the epochs' nProtocolVersion.
+     */
+    int nPQCoinbaseProtocolVersion = 0;
+
+    /**
+     * Policy, NEVER part of a block's verdict: the first-use height of shared signatures and Falcon multisig
+     * (doc/pqready.md). 0: none, and no peer minimum. Regtest: -pqfeaturesuseheight=<h>.
+     */
+    int nPQFeaturesUseHeight = 0;
+
+    /**
+     * Policy: the peer protocol version of those features, advertised at once and asked of peers from tip
+     * nPQFeaturesUseHeight - 1. 0: none. Regtest: -pqfeaturesprotocolversion=<v>.
+     */
+    int nPQFeaturesProtocolVersion = 0;
 
     /**
      * D-Q-31 (owner, 2026-10-11): the least maturity a vault signer set may be created with -- every set's members

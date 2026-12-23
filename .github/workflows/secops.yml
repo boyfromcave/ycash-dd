@@ -5,7 +5,7 @@ name: secops
 # SARIF, to GitHub code scanning (category = the tool); none opens PRs or issues.
 #
 #   zizmor         every workflow under .github/workflows and .github/dependabot.yml, default persona. Fails on any finding.
-#   gitleaks       pull_request: the PR's commits; push: the pushed commits; nightly / dispatch: full history.
+#   gitleaks       pull_request: the PR's commits; weekly / dispatch: full history.
 #                  Fails on a leak not in .gitleaksignore (fingerprints, each group with its reason).
 #   osv-scanner    every lockfile (Cargo.lock x2, the hash-locked Python requirements). Fails on a known
 #                  vulnerability not in osv-scanner.toml (each with a reason and an ignoreUntil <= 90 days).
@@ -15,11 +15,11 @@ name: secops
 #
 # Tools are pinned release binaries checked against the sha256 recorded here, or hash-locked pip installs.
 on:
-  push:
-    branches: ['upgrade/vault']
+  # Compute (2026-12-23): every pull request, and once a week for newly published advisories (the days are
+  # spread over the repositories). No push run: the pull request was scanned.
   pull_request:
   schedule:
-    - cron: '43 3 * * *'
+    - cron: '43 3 * * 3'
   workflow_dispatch:
 
 permissions: {}
@@ -79,7 +79,7 @@ jobs:
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
-          fetch-depth: 0  # full history for the nightly scan; the PR range needs the base
+          fetch-depth: 0  # full history for the weekly scan; the PR range needs the base
           persist-credentials: false
       - name: Install gitleaks (sha256-checked release binary)
         run: |

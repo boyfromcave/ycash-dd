@@ -1,4 +1,7 @@
 name: yellowback tests
+# A dispatched run's title names its tier, so schedule-fanout can see whether a commit already had a
+# green run of the tier it would start (other events keep GitHub's default title).
+run-name: ${{ github.event_name == 'workflow_dispatch' && format('yellowback tests ({0}) {1}', inputs.tier, github.ref_name) || '' }}
 
 # Fork-local CI for Ycash Yellowback (YED). Upstream Ycash runs no tests in CI (book.yml only).
 #
@@ -17,10 +20,10 @@ name: yellowback tests
 #                           that touches no overlay path passes them in seconds. Full variants stay nightly.
 #   weekly Sunday 04:00   weekly-fuzz (one job per target, 30 min, corpus PR) -- never blocks
 #   (dispatch weekly)
-#   schedule              GitHub runs `schedule` on the default branch only (upgrade/vault), which runs
-#                         its own nightly/weekly tier. schedule-fanout dispatches the same tier on the
-#                         FANOUT_REFS branches; that list is empty (owner, 2026-10-09: scheduled runs on
-#                         upgrade/vault only). Dispatch another branch's nightly by hand when needed.
+#   schedule              only the schedule-fanout job: it dispatches the nightly (03:00) or weekly (Sunday
+#                         04:00) tier on upgrade/pqready unless its tip already had a green run of that
+#                         tier; the weekly fuzz also needs a change to the fuzzed code or a new month.
+#                         Dispatch another branch's tier by hand when needed.
 #
 # EXPECTED WALL CLOCK of the push tier (GitHub-hosted ubuntu-22.04, 4 vCPU; measured 2026-10-04 on the
 # old single job: depends cold 13 min, build 16.6 min without ccache, unit 4.6 min, functional 36.4 min
@@ -40,15 +43,9 @@ name: yellowback tests
 # signer probe are the early, named message. qa/yellowback-audit.sh fails a run without the flag.
 on:
   push:
-    # The node lines' branches; feature/yellowback-price-attest is the branch of record they return to.
-    # upgrade/vault-in-term (in-term claims plan §7, T6) is the in-term line, cut from upgrade/vault;
-    # upgrade/quantum-vaults (quantum plan rev 2) is the post-quantum line, cut from the in-term line.
-    branches: &node-line-branches
-      - harden/yellowback
-      - upgrade/vault
-      - upgrade/vault-in-term
-      - upgrade/quantum-vaults
-      - feature/yellowback-price-attest
+    # The live line only (2026-12-23, compute): it runs once per pull request and once after a merge. A
+    # record branch (upgrade/vault, feature/yellowback-price-attest, ...) runs by hand (tier push).
+    branches: &node-line-branches [upgrade/pqready]
   pull_request:
     branches: *node-line-branches
   schedule:
@@ -72,14 +69,12 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  # The branches a scheduled run fans out to (schedule-fanout). Same set as the push list above.
-  # GitHub reads this from the default branch's copy (upgrade/vault), so the in-term line's entry here
-  # starts its nightly only once upgrade/vault lists it too; on this branch it also names the in-term
-  # line as a node-line branch for the audit's cross-line fetch (and the post-quantum line likewise).
-  SCHEDULE_REFS: harden/yellowback upgrade/vault upgrade/vault-in-term upgrade/quantum-vaults
-  # The branches the scheduled run dispatches its tier to, besides upgrade/vault itself: none (owner,
-  # 2026-10-09). SCHEDULE_REFS above still names the node-line branches for the audit's cross-line fetch.
-  FANOUT_REFS: ""
+  # Paths a docs-only pull request may touch (the `changes` job). Text and pictures only: the functional
+  # scripts read doc/*.json (the RPC contracts).
+  DOCS_ONLY_PATHS: '^(doc/.*\.(md|png|gif|1)|.*\.md|COPYING|INSTALL|contrib/debian/copyright)$'
+  # The live line, the only branch with scheduled runs (2026-12-20). The audit's cross-line step reads
+  # it: a branch named here is compared with ycash6's branch of the same name. It starts no run itself.
+  SCHEDULE_REFS: upgrade/pqready
   # History of this list: plan section 6.0 item 6 plus yellowback_hardening (2026-09-11: mining,
   # enforcement, stock_node and hardening had been registered but never run); the three
   # yellowback_attest* scripts (2026-09-20, same omission); yellowback_quote (2026-09-22, needs 3.11's
@@ -104,7 +99,18 @@ env:
   # wallet_pq_coinbase_spend joined on 2026-11-16 (beta3: a post-quantum miner shields its coinbase with z_sendmany, with and without -regtestshieldcoinbase).
   # wallet_pq_sendmany_lock joined on 2026-11-16 (beta3 review S-1: a post-quantum send keeps its coins locked until it ends).
   # wallet_pq_shieldcoinbase joined on 2026-11-18 (beta4 item 7a: z_shieldcoinbase moves a post-quantum reward to Sapling at the exact amount, as yewd).
-  YELLOWBACK_SCRIPTS: yellowback_index yellowback_upgrade yellowback_mining yellowback_lifecycle yellowback_claim yellowback_activation_reorg yellowback_reorg_restart yellowback_redeem_boundary yellowback_fees yellowback_fees_reaccept yellowback_interm yellowback_cancel_limit yellowback_pq yellowback_pq_dayone yellowback_tag_v2 yellowback_tag_v2_falcon yellowback_void_mint yellowback_mint_armed yellowback_pricefeed yellowback_wallet_restore yellowback_sapling yellowback_stock_node yellowback_rpc_contract yellowback_hardening yellowback_attest yellowback_attest_wallet yellowback_attest_bond yellowback_attest_evict yellowback_attest_rejoin yellowback_attest_live yellowback_quote yellowback_stratum yellowback_chainviz yellowback_wallet_lifecycle yellowback_framework_smoke vault_upgrade vault_activation_restart stopatheight ycash_ydf_default ycash_bootstrap testnet_ceremony vault_rpc vault_rpc_contract vault_refee vault_primitive vault_slashing vault_bridge vault_pq vault_pq_wallet vault_pq_wallet_restore vault_pq_reorg vault_undo_prune vault_policy vault_dos vault_pq_relay vault_lock_from wallet_pq_address wallet_balance_by_type wallet_getnewaddress_type wallet_yed_held_guard wallet_yed_output_guard lightwalletd_only yellowback_lightwalletd z_validateaddress_nowallet wallet_address_matrix wallet_pq_fee_cap wallet_yed_ecc_token wallet_beta2_followups wallet_beta2_followups2 getrawtransaction_insight_pq ycash_ydf_mandate_end wallet_gettransaction_fee value_pools_by_type getcoinbasetemplatefor wallet_pq_coinbase_spend wallet_pq_sendmany_lock wallet_pq_shieldcoinbase yugen_refuse
+  # pqready_same_height, pqready_then_vault (gap 10) and pqready_vault_reorg joined on 2026-12-12 (the PQREADY slot,
+  # doc/pqready.md; as ycash6's review 2, S-1). Their argument variants are the two quoted entries below.
+  # pqready_presplit_chain joined with them: it replays the recorded chain of a ycashd from before the split, so the
+  # chain-preservation claim is tested here without a second binary (pqready_same_height's PQREADY_BASE_YCASHD run).
+  # pqready_coinbase, pqready_coinbase_tag, pqready_mining_key, pqready_coinbase_scheme, pqready_coinbase_heights and
+  # pqready_mining_live joined with the PQREADY coinbase rule (doc/pqready.md, "The coinbase rule"), as on ycash6.
+  YELLOWBACK_SCRIPTS: yellowback_index yellowback_upgrade yellowback_mining yellowback_lifecycle yellowback_claim yellowback_activation_reorg yellowback_reorg_restart yellowback_redeem_boundary yellowback_fees yellowback_fees_reaccept yellowback_interm yellowback_cancel_limit yellowback_pq yellowback_pq_dayone yellowback_tag_v2 yellowback_tag_v2_falcon yellowback_void_mint yellowback_mint_armed yellowback_pricefeed yellowback_wallet_restore yellowback_sapling yellowback_stock_node yellowback_rpc_contract yellowback_hardening yellowback_attest yellowback_attest_wallet yellowback_attest_bond yellowback_attest_evict yellowback_attest_rejoin yellowback_attest_live yellowback_quote yellowback_stratum yellowback_chainviz yellowback_wallet_lifecycle yellowback_framework_smoke vault_upgrade vault_activation_restart stopatheight ycash_ydf_default ycash_bootstrap testnet_ceremony vault_rpc vault_rpc_contract vault_refee vault_primitive vault_slashing vault_bridge vault_pq vault_pq_wallet vault_pq_wallet_restore vault_pq_reorg vault_undo_prune vault_policy vault_dos vault_pq_relay vault_lock_from wallet_pq_address wallet_balance_by_type wallet_getnewaddress_type wallet_yed_held_guard wallet_yed_output_guard lightwalletd_only yellowback_lightwalletd z_validateaddress_nowallet wallet_address_matrix wallet_pq_fee_cap wallet_yed_ecc_token wallet_beta2_followups wallet_beta2_followups2 getrawtransaction_insight_pq ycash_ydf_mandate_end wallet_gettransaction_fee value_pools_by_type getcoinbasetemplatefor wallet_pq_coinbase_spend wallet_pq_sendmany_lock wallet_pq_shieldcoinbase yugen_refuse pqready_same_height pqready_then_vault pqready_vault_reorg pqready_presplit_chain pqready_coinbase pqready_coinbase_tag pqready_mining_key pqready_coinbase_scheme pqready_coinbase_heights pqready_mining_live pq_features_peer_minimum
+  # The PQREADY scripts that take a flag: rpc-tests.py registers `<script>.py <flag>` as one entry and matches a
+  # bare name to the plain entry only, so each is its own variable, always passed quoted. The last functional
+  # shard runs both.
+  YELLOWBACK_PQREADY_GAP1: pqready_then_vault.py --gap=1
+  YELLOWBACK_PQREADY_ONLY: vault_pq_reorg.py --pqready-only
   # The functional scripts the nightly job runs by name, each in its own step (they need the Rust
   # attest agent, the devnet, or a ycash-legacy build). The audit counts them as run by CI.
   NIGHTLY_SCRIPTS: yellowback_attest_agent yellowback_cancel_agent yellowback_devnet_roles yellowback_devnet_upgrade yellowback_stockparity vault_prune_floor
@@ -138,7 +144,10 @@ env:
   # On upgrade/vault since the post-quantum merge: lightwalletd-dd's upgrade/vault (83a154d, rpcversion 9, 10 and 11, beta4;
   # D-9: an older build refuses the node's rpcversion and leaves YellowbackStreamer unregistered).
   # It must be pushed before the nightly resolves it, and it moves with every rpcversion bump.
-  LWD_COMMIT: 83a154d11dd71bcbf749aab58d9614b815347d04
+  # On upgrade/pqready: f751079 (lightwalletd#30's merge into its upgrade/pqready, KnownRPCVersion 14, MinRPCVersion 9),
+  # since this line reports rpcversion 14; 83a154d (11) refuses a node at 14.
+  # 89fe7b7 (lightwalletd-dd#33): 9 to 15.
+  LWD_COMMIT: 89fe7b7f09334bd5fd139ecda447be8c78ce0b39
   GO_VERSION: 1.24.7
   GO_SHA256: da18191ddb7db8a9339816f3e2b54bdded8047cdc2a5d67059478f8d1595c43f
   # The workspace repository at a commit: the audit runs its contract generator (scripts/extract_spec.py,
@@ -167,7 +176,10 @@ env:
   # docs/plans/beta3/rpc-contract-delta.md section 4.13).
   # 370c434 (yellowback#80's merge, beta4 P1) adds the generator's beta4 line (rpcversion 11: yed_gettag.version and
   # payoutScheme, docs/plans/beta4/rpc-contract-delta.md section 4.14).
-  WORKSPACE_COMMIT: 370c4347875faa711801ca272f8aac735efe7763
+  # e5a9feb (yellowback#91's merge into upgrade/pqready) adds the generator's pqready line (rpcversion 14: the PQREADY
+  # coinbase rule, docs/plans/pqready/rpc-contract-delta.md section 4.17; no yed_* shape change). This line goes from
+  # 11 to 14 directly: 12 and 13 are the Yugen line's steps, which it never takes.
+  WORKSPACE_COMMIT: e5a9febfb62f3c3bb63271b2f2a9bad058dcfc85
   # The other node line, for the audit's byte-identity check of the golden vectors (same branch name).
   OTHER_LINE_REPO: boyfromcave/ycash6
   # The cargo-audit / cargo-deny releases the agent job installs (audit I-7); bump by PR.
@@ -182,8 +194,34 @@ env:
 jobs:
   # ── push tier ────────────────────────────────────────────────────────────────────────────────────
 
+  # Docs-only pull requests (as on ycash6): every changed path is text or a picture, so the build and what
+  # needs it are skipped; `audit` and `python` (the spec copies, the lists) still run. Pushes and dispatches
+  # always run it all. An API error fails this job, visibly.
+  changes:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      heavy: ${{ steps.paths.outputs.heavy }}
+    steps:
+      - name: Is this a docs-only pull request?
+        id: paths
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" != pull_request ]; then echo heavy=true >> "$GITHUB_OUTPUT"; exit 0; fi
+          files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files" -q '.[].filename')
+          printf '%s\n' "$files"
+          if [ -n "$files" ] && ! printf '%s\n' "$files" | grep -qvE "$DOCS_ONLY_PATHS"; then
+            echo "docs-only change: the build and test jobs are skipped"; echo heavy=false >> "$GITHUB_OUTPUT"
+          else
+            echo heavy=true >> "$GITHUB_OUTPUT"
+          fi
+
   build:
-    if: github.event_name == 'push' || github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && (inputs.tier == 'all' || inputs.tier == 'push'))
+    needs: changes
+    if: needs.changes.outputs.heavy == 'true' && (github.event_name == 'push' || github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && (inputs.tier == 'all' || inputs.tier == 'push')))
     runs-on: ubuntu-22.04
     timeout-minutes: 90
     env:
@@ -281,7 +319,8 @@ jobs:
 
   sidecars:
     # yolo and chain-viz, built once per pinned commit and kept in the cache as binaries.
-    if: github.event_name == 'push' || github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && (inputs.tier == 'all' || inputs.tier == 'push'))
+    needs: changes
+    if: needs.changes.outputs.heavy == 'true' && (github.event_name == 'push' || github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && (inputs.tier == 'all' || inputs.tier == 'push')))
     runs-on: ubuntu-22.04
     timeout-minutes: 30
     steps:
@@ -455,10 +494,14 @@ jobs:
           mkdir -p "$TMPDIR"
           python3 qa/yellowback-ci-shard.py --plan "$SHARDS" $YELLOWBACK_SCRIPTS $STOCK_BASELINE
           names=$(python3 qa/yellowback-ci-shard.py --shard "$SHARD" --of "$SHARDS" $YELLOWBACK_SCRIPTS $STOCK_BASELINE)
+          # The PQREADY entries that take a flag ride the last shard, each as one quoted argument.
+          extra=()
+          if [ "$SHARD" = "$SHARDS" ]; then extra=("$YELLOWBACK_PQREADY_GAP1" "$YELLOWBACK_PQREADY_ONLY"); fi
           # rpc-tests.py with no name runs its whole default suite: an empty shard runs nothing.
-          if [ -z "$names" ]; then echo "shard $SHARD/$SHARDS is empty"; exit 0; fi
-          echo "shard $SHARD/$SHARDS: $names"
-          case " $names " in
+          if [ -z "$names" ] && [ "${#extra[@]}" -eq 0 ]; then echo "shard $SHARD/$SHARDS is empty"; exit 0; fi
+          echo "shard $SHARD/$SHARDS: $names ${extra[*]}"
+          # vault_pq_reorg.py --pqready-only (the last shard) needs the Falcon signer as vault_pq_reorg does.
+          case " $names ${extra[*]:+vault_pq_reorg} " in
             *" vault_pq_reorg "*)
               # Audit 04/F-1: the early, named failure for the shard whose script needs the Falcon signer.
               python3 - <<'PY' || { echo "the Falcon signer does not build (test_framework/pq.py _falcon_load); vault_pq_reorg would SKIP"; exit 1; }
@@ -468,7 +511,7 @@ jobs:
           PY
               ;;
           esac
-          qa/pull-tester/rpc-tests.py --fail-on-skip -j4 --nozmq --nocleanup $names
+          qa/pull-tester/rpc-tests.py --fail-on-skip -j4 --nozmq --nocleanup $names "${extra[@]}"
       - name: Upload node logs on failure
         # warn, not ignore, on every failure-log upload: a path that matches nothing (a moved TMPDIR,
         # a renamed node directory) shows as a warning on the run instead of losing the logs silently
@@ -525,7 +568,9 @@ jobs:
           if [ "$REF_TYPE" = tag ] || { [[ $REF == release/* ]] && [ "$other" != "$REF" ]; }; then
             other=upgrade/vault
             if [[ $REF == vault-params/v* ]] && git ls-remote --exit-code --tags "https://github.com/$OTHER_LINE_REPO.git" "refs/tags/${REF#vault-params/}" >/dev/null 2>&1; then other=${REF#vault-params/}; fi
-          elif [ "$REF" != upgrade/vault ] && [ "$other" != "$REF" ] && grep -q '"inTermClaims"' src/rpc/yellowback.cpp 2>/dev/null; then
+          elif [ "$REF" != upgrade/vault ] && [ "$REF" != upgrade/pqready ] && [ "$other" != "$REF" ] && grep -q '"inTermClaims"' src/rpc/yellowback.cpp 2>/dev/null; then
+            # (upgrade/pqready is cut from upgrade/vault and is routed as it is: ycash6's upgrade/pqready when that
+            # branch exists, else its upgrade/vault; never a record branch.)
             other=upgrade/vault-in-term
             if grep -q '"falconActive"' src/rpc/yellowback.cpp 2>/dev/null; then other=upgrade/quantum-vaults; fi
           fi
@@ -534,8 +579,10 @@ jobs:
           # change together). A missing branch keeps the upgrade/vault comparison above, and so does a
           # stale one (beta2 list item 63: the head of an already merged pull request, or a branch that adds
           # nothing to upgrade/vault); qa/yellowback-other-line-branch.py decides and prints why.
-          if [ "$other" = upgrade/vault ] && [ -n "$HEAD_REF" ]; then
-            other=$(python3 qa/yellowback-other-line-branch.py --repo "$OTHER_LINE_REPO" --branch "$HEAD_REF")
+          # The same holds for a pull request into upgrade/pqready: the pair (this line's and ycash6's) lands
+          # together, and neither line's upgrade/pqready has the change before its own half merges.
+          if { [ "$other" = upgrade/vault ] || [ "$other" = upgrade/pqready ]; } && [ -n "$HEAD_REF" ]; then
+            other=$(python3 qa/yellowback-other-line-branch.py --repo "$OTHER_LINE_REPO" --branch "$HEAD_REF" --base "$other")
           fi
           echo "mode=$m" >> "$GITHUB_OUTPUT"; echo "other=$other" >> "$GITHUB_OUTPUT"
           echo "audit mode $m (ref $REF, other $other)"
@@ -579,7 +626,8 @@ jobs:
   # rust-toolchain.toml pins, never by depends; its own lock. Also proves fixtures/expected.json is still
   # what the Python aggregator (the reference) computes.
   agent:
-    if: github.event_name == 'push' || github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && (inputs.tier == 'all' || inputs.tier == 'push'))
+    needs: changes
+    if: needs.changes.outputs.heavy == 'true' && (github.event_name == 'push' || github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && (inputs.tier == 'all' || inputs.tier == 'push')))
     runs-on: ubuntu-22.04
     timeout-minutes: 40
     defaults:
@@ -991,35 +1039,44 @@ jobs:
   # ── schedule fan-out ─────────────────────────────────────────────────────────────────────────────
 
   schedule-fanout:
-    # GitHub fires `schedule` only on the default branch. That run dispatches the same tier on every other
-    # node-line branch, where workflow_dispatch runs that branch's own copy of this file. A branch that
-    # does not exist on the remote (or whose copy predates the `tier` input) is a warning, not a failure.
+    # GitHub fires `schedule` only on the default branch. The scheduled run starts no test itself: it
+    # dispatches the tier, so that a green one is found by its title and commit (as on ycash6).
     if: github.event_name == 'schedule'
     runs-on: ubuntu-22.04
     timeout-minutes: 5
     permissions:
       actions: write
     steps:
-      - name: Dispatch the tier on the other node-line branches
+      - name: Dispatch the scheduled tier, skipping a tip that already had a green run of it
+        # 03:00 daily: nightly on upgrade/pqready (the line being built). Sunday 04:00: weekly (fuzz) on
+        # upgrade/pqready. No other branch has a scheduled tier (lead architect, 2026-12-20): upgrade/yugen
+        # and upgrade/vault are records; dispatch a tier there by hand when needed.
+        # A tip whose commit already has a successful run of that tier is not run again (tier all includes
+        # the nightly, not the fuzz). The weekly tier also needs a change to the fuzzed code in the last
+        # eight days, or the month's first Sunday (2026-12-23, compute). API reads at job start, nothing waits.
         env:
           GH_TOKEN: ${{ github.token }}
-          TIER: ${{ github.event.schedule == '0 4 * * 0' && 'weekly' || 'nightly' }}
-          THIS_REF: ${{ github.ref_name }}
+          CRON: ${{ github.event.schedule }}
         run: |
-          [ -n "$FANOUT_REFS" ] || echo "no FANOUT_REFS: the scheduled tier runs on $THIS_REF only"
-          for r in $FANOUT_REFS; do
-            [ "$r" = "$THIS_REF" ] && continue
-            if gh workflow run yellowback-tests.yml --repo "$GITHUB_REPOSITORY" --ref "$r" -f tier="$TIER"; then
-              echo "dispatched $TIER on $r"
-            else
-              echo "::warning::could not dispatch $TIER on $r"
-            fi
-          done
+          branch=upgrade/pqready
+          if [ "$CRON" = '0 4 * * 0' ]; then tier=weekly same='weekly'; else tier=nightly same='nightly|all'; fi
+          sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/$branch" -q .sha)
+          if [ "$tier" = weekly ] && [ "$(date -u +%-d)" -gt 7 ]; then
+            old=$(gh api "repos/$GITHUB_REPOSITORY/commits?sha=$branch&until=$(date -u -d '8 days ago' +%Y-%m-%dT%H:%M:%SZ)&per_page=1" -q '.[0].sha')
+            # 300 files is the API's limit: such a change counts as fuzzed code. An API error runs the tier.
+            changed=$(gh api "repos/$GITHUB_REPOSITORY/compare/$old...$sha" -q 'if (.files | length) >= 300 then 300 else
+              [.files[].filename | select(test("^(src|depends)/")) | select(test("^src/(test|gtest|bench)/|^src/fuzzing/[^/]+/(input|crashes)/") | not)] | length end') || changed=1
+            if [ "$changed" = 0 ]; then echo "$branch: fuzzed code unchanged for eight days; skipped until it changes or the month's first Sunday"; exit 0; fi
+          fi
+          done_before=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/yellowback-tests.yml/runs?head_sha=$sha&status=success&event=workflow_dispatch&per_page=50" \
+            -q "[.workflow_runs[] | select(.display_title | test(\"[(]($same)[)]\"))] | length")
+          if [ "${done_before:-0}" -gt 0 ]; then echo "$branch $sha: already green at tier $tier; skipped"; exit 0; fi
+          gh workflow run yellowback-tests.yml --repo "$GITHUB_REPOSITORY" --ref "$branch" -f tier="$tier"
 
   # ── nightly tier ─────────────────────────────────────────────────────────────────────────────────
 
   nightly:
-    if: (github.event_name == 'schedule' && github.event.schedule == '0 3 * * *') || (github.event_name == 'workflow_dispatch' && (inputs.tier == 'all' || inputs.tier == 'nightly'))
+    if: github.event_name == 'workflow_dispatch' && (inputs.tier == 'all' || inputs.tier == 'nightly')
     runs-on: ubuntu-22.04
     timeout-minutes: 600
     permissions:
@@ -1289,7 +1346,7 @@ jobs:
   # qa/yellowback-coverage-floor.sh. Nightly; never block; open an issue on failure. No ccache: their
   # flags differ from the push build's, so its cache would only cost space.
   lockorder:
-    if: (github.event_name == 'schedule' && github.event.schedule == '0 3 * * *') || (github.event_name == 'workflow_dispatch' && (inputs.tier == 'all' || inputs.tier == 'nightly'))
+    if: github.event_name == 'workflow_dispatch' && (inputs.tier == 'all' || inputs.tier == 'nightly')
     runs-on: ubuntu-22.04
     timeout-minutes: 600
     permissions:
@@ -1379,7 +1436,7 @@ jobs:
             --body "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" || true
 
   sanitizers:
-    if: (github.event_name == 'schedule' && github.event.schedule == '0 3 * * *') || (github.event_name == 'workflow_dispatch' && (inputs.tier == 'all' || inputs.tier == 'nightly'))
+    if: github.event_name == 'workflow_dispatch' && (inputs.tier == 'all' || inputs.tier == 'nightly')
     runs-on: ubuntu-22.04
     timeout-minutes: 600
     permissions:
@@ -1469,7 +1526,7 @@ jobs:
             --body "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" || true
 
   coverage:
-    if: (github.event_name == 'schedule' && github.event.schedule == '0 3 * * *') || (github.event_name == 'workflow_dispatch' && (inputs.tier == 'all' || inputs.tier == 'nightly'))
+    if: github.event_name == 'workflow_dispatch' && (inputs.tier == 'all' || inputs.tier == 'nightly')
     runs-on: ubuntu-22.04
     timeout-minutes: 600
     permissions:
@@ -1590,7 +1647,7 @@ jobs:
   # or exited non-zero.
 
   weekly-fuzz-list:
-    if: (github.event_name == 'schedule' && github.event.schedule == '0 4 * * 0') || (github.event_name == 'workflow_dispatch' && inputs.tier == 'weekly')
+    if: github.event_name == 'workflow_dispatch' && inputs.tier == 'weekly'
     runs-on: ubuntu-22.04
     timeout-minutes: 5
     outputs:

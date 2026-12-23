@@ -15,6 +15,8 @@
 #include "chainparams.h"
 #include "chainparamsbase.h"
 #include "consensus/upgrades.h"
+#include "main.h"
+#include "net.h"
 #include "pow.h"
 #include "script/script.h"
 #include "test/test_bitcoin.h"
@@ -639,6 +641,7 @@ BOOST_AUTO_TEST_CASE(shadow_branch_ids)
     Consensus::Params s = slow, l = legacy;
     s.vUpgrades[Consensus::UPGRADE_SHADOW].nActivationHeight = HS + 1;
     l.vUpgrades[Consensus::UPGRADE_SHADOW].nActivationHeight = HS + 1;
+    s.vUpgrades[Consensus::UPGRADE_PQREADY].nActivationHeight = HS + 10080;
     s.vUpgrades[Consensus::UPGRADE_VAULT].nActivationHeight = HS + 10080;
     const uint32_t canopy = NetworkUpgradeInfo[Consensus::UPGRADE_CANOPY].nBranchId;
     BOOST_CHECK_EQUAL(PrevEpochBranchId(SLOW_SHADOW_BRANCH_ID, s), canopy);
@@ -704,6 +707,81 @@ BOOST_AUTO_TEST_CASE(shadow_difficulty_reset)
         CBlockHeader lateMain;
         lateMain.nTime = at(HS)->nTime + 6 * 75 + 1;
         BOOST_CHECK(GetNextWorkRequired(at(HS), &lateMain, m) != limit);
+    }
+}
+
+// PQ-D29 (the lead architect, 2026-12-13): the PQREADY coinbase heights are compiled for the fast testnet only.
+// Mainnet, the slow and legacy profiles and regtest's compiled parameters keep both unset (regtest sets them only
+// from -nuparams / -pqcoinbaseheight / -pqcoinbaseonlyheight at init).
+BOOST_AUTO_TEST_CASE(pq_coinbase_heights_fast_only)
+{
+    const int never = Consensus::NetworkUpgrade::NO_ACTIVATION_HEIGHT;
+    const Consensus::Params& fast = TestNet("fast").GetConsensus();
+    BOOST_CHECK_EQUAL(fast.nPQCoinbaseHeight, 527008);
+    BOOST_CHECK_EQUAL(fast.nPQCoinbaseOnlyHeight, 535072);
+    BOOST_CHECK_EQUAL(fast.nPQCoinbaseHeight % 16, 0);
+    BOOST_CHECK_EQUAL(fast.nPQCoinbaseOnlyHeight - fast.nPQCoinbaseHeight, 8064);
+    // The init.cpp schedule checks hold: PQREADY at or below step 1, step 2 above it and above the YDF mandate end.
+    BOOST_CHECK(fast.vUpgrades[Consensus::UPGRADE_PQREADY].nActivationHeight <= fast.nPQCoinbaseHeight);
+    BOOST_CHECK(fast.nPQCoinbaseOnlyHeight >= TestNet("fast").GetYdfMandateEndHeight());
+    for (const std::string profile : {"slow", "legacy"}) {
+        BOOST_CHECK_EQUAL(TestNet(profile).GetConsensus().nPQCoinbaseHeight, never);
+        BOOST_CHECK_EQUAL(TestNet(profile).GetConsensus().nPQCoinbaseOnlyHeight, never);
+    }
+    BOOST_CHECK_EQUAL(Params(CBaseChainParams::MAIN).GetConsensus().nPQCoinbaseHeight, never);
+    BOOST_CHECK_EQUAL(Params(CBaseChainParams::MAIN).GetConsensus().nPQCoinbaseOnlyHeight, never);
+    BOOST_CHECK_EQUAL(Params(CBaseChainParams::REGTEST).GetConsensus().nPQCoinbaseHeight, never);
+    BOOST_CHECK_EQUAL(Params(CBaseChainParams::REGTEST).GetConsensus().nPQCoinbaseOnlyHeight, never);
+
+    // RC-3 (PQ-D26): only the fast testnet raises the peer protocol version, at step 1 (and advertises it).
+    BOOST_CHECK_EQUAL(fast.nPQCoinbaseProtocolVersion, PQ_COINBASE_PROTOCOL_VERSION);
+    BOOST_CHECK_EQUAL(PQ_COINBASE_PROTOCOL_VERSION, 270300);
+    BOOST_CHECK(PQ_COINBASE_PROTOCOL_VERSION > fast.vUpgrades[Consensus::UPGRADE_VAULT].nProtocolVersion);
+    for (const std::string profile : {"slow", "legacy"}) {
+        BOOST_CHECK_EQUAL(TestNet(profile).GetConsensus().nPQCoinbaseProtocolVersion, 0);
+    }
+    BOOST_CHECK_EQUAL(Params(CBaseChainParams::MAIN).GetConsensus().nPQCoinbaseProtocolVersion, 0);
+    BOOST_CHECK_EQUAL(Params(CBaseChainParams::REGTEST).GetConsensus().nPQCoinbaseProtocolVersion, 0);
+    // The value of the version message and of `protocolversion` in getinfo and getnetworkinfo.
+    // The fast testnet names two versions and advertises the larger.
+    BOOST_CHECK_EQUAL(AdvertisedProtocolVersion(fast), 270400);
+    BOOST_CHECK_EQUAL(AdvertisedProtocolVersion(Params(CBaseChainParams::MAIN).GetConsensus()), 270200);
+}
+
+// The peer minimum (MinPeerProtoVersionAt): 270300 from step 1 on the fast testnet, and 270400 from the
+// tip below the first-use height of the features of 6.25.0-beta7 (doc/pqready.md) once a release sets it. No other
+// public network has either, and no network asks for more than its own nodes advertise.
+BOOST_AUTO_TEST_CASE(pq_peer_minimum_by_height)
+{
+    const Consensus::Params& fast = TestNet("fast").GetConsensus();
+    BOOST_CHECK_EQUAL(PQ_FEATURES_PROTOCOL_VERSION, 270400);
+    BOOST_CHECK_EQUAL(fast.nPQFeaturesProtocolVersion, PQ_FEATURES_PROTOCOL_VERSION);
+    BOOST_CHECK_EQUAL(MinPeerProtoVersionAt(510400, fast), 270200);
+    BOOST_CHECK_EQUAL(MinPeerProtoVersionAt(527007, fast), 270200);
+    BOOST_CHECK_EQUAL(MinPeerProtoVersionAt(527008, fast), 270300);
+
+    // Unset (0), the features have no minimum. Set, it starts when the next block is at that height, as first use
+    // does (IsPQFeatureUsable). The 270300 step above starts at its own height.
+    Consensus::Params set = fast;
+    set.nPQFeaturesUseHeight = 0;
+    BOOST_CHECK_EQUAL(MinPeerProtoVersionAt(5000000, set), 270300);
+    set.nPQFeaturesUseHeight = 540000;
+    BOOST_CHECK_EQUAL(MinPeerProtoVersionAt(527007, set), 270200);
+    BOOST_CHECK_EQUAL(MinPeerProtoVersionAt(539998, set), 270300);
+    BOOST_CHECK_EQUAL(MinPeerProtoVersionAt(539999, set), 270400);
+    BOOST_CHECK_EQUAL(MinPeerProtoVersionAt(540000, set), 270400);
+    BOOST_CHECK_EQUAL(AdvertisedProtocolVersion(set), 270400);
+
+    std::vector<const Consensus::Params*> others = {&Params(CBaseChainParams::MAIN).GetConsensus(),
+        &Params(CBaseChainParams::REGTEST).GetConsensus(), &TestNet("slow").GetConsensus(), &TestNet("legacy").GetConsensus()};
+    for (const Consensus::Params* p : others) {
+        BOOST_CHECK_EQUAL(p->nPQFeaturesUseHeight, 0);
+        BOOST_CHECK_EQUAL(p->nPQFeaturesProtocolVersion, 0);
+        BOOST_CHECK_EQUAL(AdvertisedProtocolVersion(*p), 270200);
+        for (const int h : {1, 510400, 540000, 3000000, 5000000}) {
+            BOOST_CHECK_EQUAL(MinPeerProtoVersionAt(h, *p), p->vUpgrades[CurrentEpoch(h, *p)].nProtocolVersion);
+            BOOST_CHECK(MinPeerProtoVersionAt(h, *p) <= AdvertisedProtocolVersion(*p));
+        }
     }
 }
 

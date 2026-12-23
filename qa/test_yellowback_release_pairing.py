@@ -3,7 +3,8 @@
 # Distributed under the MIT software license, see the accompanying
 # file COPYING or https://www.opensource.org/licenses/mit-license.php .
 
-"""ycash-dd only: the release guard accepts the 6.23.x pairing tag of ycash6's Yugen line (ruling 18).
+"""ycash-dd only: the release guard accepts the 6.23.x/6.24.x pairing tag of ycash6's Yugen line (ruling 18)
+and the 6.25.x pairing tag of its PQREADY line.
 
 qa/test_yellowback_release_heights.py is byte-identical on both node lines (the cross-line
 manifest), and ycash6's vault line refuses 6.23.x, so this ycash-dd-only case lives here.
@@ -56,11 +57,24 @@ class YugenPairing(unittest.TestCase):
         code, out = rh.run(["--warn", "--release-version", "6.24.0-beta6"])
         self.assertNotIn("is not 6.22.x", out)
 
+    def test_the_pqready_line_is_accepted_with_the_6_22_rules(self):
+        # The pairing tag of ycash6's PQREADY line (6.25.x, upgrade/pqready).
+        code, out = rh.run(["--warn", "--release-version", "6.25.0-beta6"])
+        self.assertNotIn("is not 6.22.x", out)
+        root = os.path.join(self.tmp, "pqready")
+        rh.write_tree(root)
+        for version in ("6.25.0-beta6", "6.22.0-beta6"):
+            write_notes(root, version)
+        code, out = rh.run(["--root", root, "--release-version", "6.25.0-beta6"])
+        self.assertIn("release stage: beta", out)
+        ref_code, _ = rh.run(["--root", root, "--release-version", "6.22.0-beta6"])
+        self.assertEqual(code, ref_code, out)
+
     def test_other_lines_are_still_refused(self):
-        for version in ("6.21.4-rc1", "6.25.0-beta1"):
+        for version in ("6.21.4-rc1", "6.26.0-beta1"):
             code, out = rh.run(["--warn", "--release-version", version])
             self.assertEqual(code, 1, out)
-            self.assertIn("is not 6.22.x (the vault release line) or 6.23.x/6.24.x", out)
+            self.assertIn("is not 6.22.x (the vault release line), 6.23.x/6.24.x (the Yugen line's pairing) or 6.25.x", out)
 
 
 if __name__ == "__main__":

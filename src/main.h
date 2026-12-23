@@ -78,7 +78,7 @@ static const CAmount HIGH_TX_FEE_PER_KB = 0.01 * COIN;
 static const CAmount HIGH_MAX_TX_FEE = 100 * HIGH_TX_FEE_PER_KB;
 /** Default for -maxorphantx, maximum number of orphan transactions kept in memory */
 static const unsigned int DEFAULT_MAX_ORPHAN_TRANSACTIONS = 100;
-/** The largest orphan transaction kept, in bytes, before UPGRADE_VAULT is active at the next block ... */
+/** The largest orphan transaction kept, in bytes, before UPGRADE_PQREADY is active at the next block ... */
 static const unsigned int MAX_ORPHAN_TX_SIZE = 5000;
 /** ... and once it is: below 100,000 bytes, the 6.20.0 line's bound, so SLH-DSA spends (one input ~8 KB, a
  *  consolidation of several more) that arrive before their parent are parked (audit 07/F-6 and its review). */
@@ -140,6 +140,9 @@ static const unsigned int DEFAULT_BANSCORE_THRESHOLD = 100;
 
 /** Default for -nurejectoldversions */
 static const bool DEFAULT_NU_REJECT_OLD_VERSIONS = true;
+
+/** Default for -pqsharesigs: the wallet signs coins of one post-quantum address with one shared signature. */
+static const bool DEFAULT_PQ_SHARE_SIGS = true;
 
 /** Default for -blockprefetch */
 static const bool DEFAULT_BLOCK_PREFETCH_ENABLED = false;
@@ -460,17 +463,89 @@ bool IsExpiringSoonTx(const CTransaction &tx, int nNextBlockHeight);
 bool CheckFinalTx(const CTransaction &tx, int flags = -1);
 
 /**
- * The script verification flags UPGRADE_VAULT adds for a block at nHeight
- * (SCRIPT_VERIFY_CHECKSEQUENCEVERIFY | SCRIPT_VERIFY_VAULT, plan §15.1), or 0 before it.
- * From params.pqFalconHeight (IsPQFalconActive) it adds SCRIPT_VERIFY_PQ_FALCON too (quantum plan §4.8).
+ * The script verification flags UPGRADE_PQREADY and UPGRADE_VAULT add for a block at nHeight, as
+ * one union: 0 before PQREADY; SCRIPT_VERIFY_PQ from it, with SCRIPT_VERIFY_PQ_FALCON from
+ * params.pqFalconHeight (IsPQFalconActive, quantum plan §4.8); and
+ * SCRIPT_VERIFY_CHECKSEQUENCEVERIFY | SCRIPT_VERIFY_VAULT (plan §15.1) on top from Vault.
+ * (The name predates the split: Vault carried all four.)
  */
 unsigned int GetVaultScriptFlags(int nHeight, const Consensus::Params& params);
 
 /**
- * OP_CHECKPQSIG scheme 0x02 (FN-DSA-512) is admitted at nHeight: UPGRADE_VAULT is active and
+ * OP_CHECKPQSIG scheme 0x02 (FN-DSA-512) is admitted at nHeight: UPGRADE_PQREADY is active and
  * nHeight >= params.pqFalconHeight (quantum spec R-A2). The one test for Falcon activation.
  */
 bool IsPQFalconActive(const Consensus::Params& params, int nHeight);
+
+/**
+ * Consensus: OP_CHECKPQSIG scheme 0x03 (Bonsai) is admitted at nHeight. Never on this line, which has no Bonsai
+ * height; the other node lines have one.
+ */
+bool IsPQBonsaiActive(const Consensus::Params& params, int nHeight);
+
+/** The post-quantum features of 6.25.0-beta7 (doc/pqready.md): shared signatures, Falcon multisig, Bonsai. */
+enum class PQFeature { SHARED, MULTISIG, BONSAI };
+
+/** This build implements the feature. */
+bool IsPQFeatureBuilt(PQFeature feature);
+
+/**
+ * The first height at which the network's consensus parameters admit the feature, built or not: PQREADY's
+ * for SHARED, with Falcon's for MULTISIG; nothing where the network has no such height, and for BONSAI.
+ */
+std::optional<int> PQFeatureHeight(const Consensus::Params& params, PQFeature feature);
+
+/** Consensus: the feature is built and its height is reached. Block verdicts ask this one, never the next. (`built`: for tests.) */
+bool IsPQFeatureActive(const Consensus::Params& params, PQFeature feature, int nHeight, bool (*built)(PQFeature) = IsPQFeatureBuilt);
+
+/**
+ * Policy, never consensus: relay, block templates and wallets may use the feature in a block at nNextHeight:
+ * IsPQFeatureActive and nNextHeight >= params.nPQFeaturesUseHeight.
+ */
+bool IsPQFeatureUsable(const Consensus::Params& params, PQFeature feature, int nNextHeight, bool (*built)(PQFeature) = IsPQFeatureBuilt);
+
+/**
+ * The minimum protocol version a peer must advertise while the tip is at nHeight: the current epoch's
+ * nProtocolVersion, raised to nPQCoinbaseProtocolVersion from nPQCoinbaseHeight (step 1; pqready plan PQ-D26,
+ * RC-3), and to nPQFeaturesProtocolVersion from tip nPQFeaturesUseHeight - 1, when the next block may hold what
+ * IsPQFeatureUsable admits to the mempool; on a network that sets them. With nPQFeaturesUseHeight 0 the
+ * features have no minimum. A peer rule, not a consensus rule.
+ */
+int MinPeerProtoVersionAt(int nHeight, const Consensus::Params& params);
+
+/**
+ * Why this node must not start with these parameters, or nothing: a first-use height without PQREADY at or below it,
+ * or a peer minimum above the version this node advertises (its own nodes would refuse each other).
+ */
+std::optional<std::string> PQFeatureParamsError(const Consensus::Params& params);
+
+/**
+ * The PQREADY coinbase rule (PQREADY plan PQ-D4..PQ-D6, PQ-D11..PQ-D13, PQ-D22; doc/pqready.md).
+ *
+ * IsPQCoinbaseScript: `script` is a coinbase-eligible post-quantum script. The eligible shapes are
+ * a short explicit list with one entry, TX_PQPKH: exactly 0x20 <keyHash:32> OP_n OP_CHECKPQSIG
+ * (35 bytes) where n is a scheme the registry knows (pq::IsKnownScheme, crypto/pq/scheme.h), so a
+ * scheme registered later qualifies with no change here; a new shape is added to the list by the
+ * upgrade that brings it (the scheme byte is OP_1..OP_16, so a scheme number above 16 would need a
+ * new shape too). Whether the scheme is active yet is not asked here.
+ *
+ * IsPQCoinbaseSchemeInactive: `script` is a coinbase-eligible post-quantum script whose scheme is
+ * not active at nHeight (scheme 0x01 from UPGRADE_PQREADY, scheme 0x02 from pqFalconHeight; a scheme
+ * registered later is inactive until this function names its height). From step 1 a coinbase output
+ * that carries value may not pay one: bad-cb-pq-scheme-inactive (ContextualCheckTransaction).
+ *
+ * IsPQCoinbaseStep1Active: nHeight is at or above params.nPQCoinbaseHeight (and UPGRADE_PQREADY is
+ * active). IsPQCoinbaseStep2Active: nHeight is at or above params.nPQCoinbaseOnlyHeight.
+ *
+ * IsCoinbaseShieldingWaived: a transaction in a block at nSpendHeight that spends a coinbase output
+ * with this script is not under params.fCoinbaseMustBeShielded: from step 2 every coinbase output,
+ * from step 1 one that IsPQCoinbaseScript. By the spend's height alone, whenever the coin was made.
+ */
+bool IsPQCoinbaseScript(const CScript& script);
+bool IsPQCoinbaseSchemeInactive(const Consensus::Params& params, int nHeight, const CScript& script);
+bool IsPQCoinbaseStep1Active(const Consensus::Params& params, int nHeight);
+bool IsPQCoinbaseStep2Active(const Consensus::Params& params, int nHeight);
+bool IsCoinbaseShieldingWaived(const Consensus::Params& params, int nSpendHeight, const CScript& script);
 
 /**
  * BIP68 relative lock-time, height-based only (UPGRADE_VAULT, plan §15.2). Consensus

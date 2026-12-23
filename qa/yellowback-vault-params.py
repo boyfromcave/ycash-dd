@@ -30,7 +30,13 @@ owner sets them; a final release needs R1-R9. Part D, raising PROTOCOL_VERSION, 
 stays at or below the live floor. `stage VERSION` prints the stage of a release version. `notes
 VERSION` applies R10 (qa/yellowback-release-heights.sh does so for every tag R9 binds): the notes the
 tag publishes (doc/release-notes/release-notes-VERSION.md on ycash6, the `Changes in VERSION (ycash-dd
-tag ...)` section of doc/release-notes.md on ycash-dd) exist and hold no placeholder. This file is
+tag ...)` section of doc/release-notes.md on ycash-dd) exist and hold no placeholder. A rule only one
+line has (LINE_OPTIONAL: the Sapling no-deposit height W, which ycash-dd, the v4.5.0 line, does not
+carry) is extracted only from a tree that declares its field, and `compare` skips such a key when one
+line has none, and says so: the two lines still compare equal on every field both carry. The Bonsai height
+is the other such key. A field a tree must have and does not declare is a parse failure (required_fields),
+so a renamed or lost field is never read as "this line has none". R12 binds a tag from 6.25.0-beta7 on: testnet-yb-fast names the first-use height of the
+post-quantum features (nPQFeaturesUseHeight) and their peer protocol version. This file is
 byte-identical on ycash-dd and ycash6. Python 3 standard library only.
 """
 import argparse
@@ -75,6 +81,26 @@ EXPECTED_PQ_FALCON_HEIGHT = 0
 # Release stages (testnet plan §5.1): the tag's suffix names one. configure.ac renders BUILD < 25 as
 # -beta<N>, 25..49 as -rc<N>, 50 as the release and above 50 as -<N> (a later build of a release).
 STAGES = ("beta", "rc", "final")
+# Rules one line carries and the other does not (the field is absent from the other line's params.h): the
+# per-network key is extracted only where params.h declares the field, and `compare` skips a key present
+# on one side only. The Sapling no-deposit height W (PQ-D8, PQ-D13): ycash6 and kogany carry it, ycash-dd
+# (no Sapling no-deposit, the lead architect 2026-12-13) does not.
+# Bonsai's height (quantum spec 2.1a) likewise: ycash-dd never has Bonsai. compare names each skipped key.
+LINE_OPTIONAL = {"sapling_no_deposit_height": "nSaplingNoDepositHeight", "pq_bonsai_height": "pqBonsaiHeight"}
+# The fields src/consensus/params.h must declare. ycash6 is the tree that has UPGRADE_YUGEN: it carries every
+# field, those of LINE_OPTIONAL included. A tree of either line whose src/version.h has
+# PQ_FEATURES_PROTOCOL_VERSION carries the two common fields of the post-quantum features.
+YCASH6_MARKER = r"\bUPGRADE_YUGEN\b"
+PQ_FEATURES_FIELDS = ("nPQFeaturesUseHeight", "nPQFeaturesProtocolVersion")
+YCASH6_FIELDS = ("nPQCoinbaseHeight", "nPQCoinbaseOnlyHeight", "nPQCoinbaseProtocolVersion",
+                 "nSaplingNoDepositHeight", "pqBonsaiHeight") + PQ_FEATURES_FIELDS
+# R12. The first release line with the post-quantum features' first-use height, (major, minor, patch, build)
+# with build as configure.ac counts it (betaN: N; rcN: 25 + N; a release: 50), and the height it must be above:
+# the last scheduled rule height of the fast testnet (the Sapling no-deposit height W), stated here because
+# ycash-dd does not carry W.
+R12_FROM = (6, 25, 0, 7)
+PQ_FEATURES_USE_HEIGHT_ABOVE = 536224
+PQ_FEATURES_PROTOCOL_VERSION = 270400
 RELEASE_VERSION = re.compile(r"^(?P<line>\d+\.\d+)\.\d+(?:-(?P<pre>beta|rc)[1-9]\d*|-[1-9]\d*)?\Z")  # \Z: no trailing newline
 
 
@@ -109,6 +135,19 @@ def height(token):
     if token.split("::")[-1] == "NO_ACTIVATION_HEIGHT":
         return "NO_ACTIVATION_HEIGHT"
     return number(token)
+
+
+def required_fields(params_h, version_h):
+    """Fails on a params.h that lacks a field its line must have (YCASH6_FIELDS, PQ_FEATURES_FIELDS)."""
+    if re.search(YCASH6_MARKER, params_h):
+        fields, why = YCASH6_FIELDS, "a tree with UPGRADE_YUGEN"
+    elif re.search(r"\bPQ_FEATURES_PROTOCOL_VERSION\b", version_h):
+        fields, why = PQ_FEATURES_FIELDS, "a tree with PQ_FEATURES_PROTOCOL_VERSION"
+    else:
+        return
+    missing = [f for f in fields if not re.search(r"\bint\s+%s\s*=" % f, params_h)]
+    if missing:
+        raise ParseError("src/consensus/params.h: %s must declare %s" % (why, ", ".join(missing)))
 
 
 def constructor_body(chainparams, cls):
@@ -153,7 +192,7 @@ def table_branch_id(upgrades_cpp, upgrades_h, name):
     return branch_id(tok, upgrades_h, "NetworkUpgradeInfo " + name)
 
 
-def network_params(chainparams, params_h, cls, name, base=None, chain=None, upgrades=None):
+def network_params(chainparams, params_h, cls, name, base=None, chain=None, upgrades=None, version_h=""):
     """One network's Vault parameters. `base`: one extra body, each parameter assigned once across both.
     `chain`: bodies in construction order, each assigning a parameter at most once, the last one wins."""
     where = "%s (%s)" % (cls, name)
@@ -190,6 +229,7 @@ def network_params(chainparams, params_h, cls, name, base=None, chain=None, upgr
         ydf = one(r"static const int %s\s*=\s*([^;]+?)\s*;" % FAST_YDF_END_CONSTANT,
                   strip_comments(chainparams), "src/chainparams.cpp " + FAST_YDF_END_CONSTANT)
     vault = r"vUpgrades\[Consensus::UPGRADE_VAULT\]\.%s\s*=\s*([^;]+?)\s*;"
+    pqready = r"vUpgrades\[Consensus::UPGRADE_PQREADY\]\.%s\s*=\s*([^;]+?)\s*;"
     falcon = find(r"\bconsensus\.pqFalconHeight\s*=\s*([^;]+?)\s*;", where + " pqFalconHeight", False)
     maturity = find(r"\bconsensus\.nVaultMinSetMaturity\s*=\s*([^;]+?)\s*;", where + " nVaultMinSetMaturity", False)
     if falcon is None:
@@ -197,18 +237,69 @@ def network_params(chainparams, params_h, cls, name, base=None, chain=None, upgr
     if maturity is None:
         maturity = one(r"\buint32_t\s+nVaultMinSetMaturity\s*=\s*([^;]+?)\s*;", params_h,
                        "src/consensus/params.h nVaultMinSetMaturity")
+    # The PQREADY coinbase rule's two heights (doc/pqready.md) and the Sapling no-deposit height W
+    # (doc/yugen-node.md, "Sapling no-deposit"): the network's own assignment, else the params.h
+    # default. A line without the coinbase rule has no field for it, which reads as unset: the rule is inert
+    # there exactly as with its height unset, so the two lines compare equal until a height is set. W is
+    # LINE_OPTIONAL: a tree whose params.h does not declare it (ycash-dd) gets no key, and compare skips it.
+    pq_coinbase = {}
+    for key, field in (("pq_coinbase_step1_height", "nPQCoinbaseHeight"),
+                       ("pq_coinbase_step2_height", "nPQCoinbaseOnlyHeight"),
+                       ("sapling_no_deposit_height", "nSaplingNoDepositHeight")):
+        default = optional(r"\bint\s+%s\s*=\s*([^;]+?)\s*;" % field, params_h, "src/consensus/params.h " + field)
+        if key in LINE_OPTIONAL and default is None:
+            continue
+        tok = find(r"\bconsensus\.%s\s*=\s*([^;]+?)\s*;" % field, where + " " + field, False)
+        if tok is None:
+            tok = default
+        pq_coinbase[key] = "NO_ACTIVATION_HEIGHT" if tok is None else height(tok)
+    # Bonsai's consensus height, LINE_OPTIONAL as W.
+    bonsai = optional(r"\bint\s+pqBonsaiHeight\s*=\s*([^;]+?)\s*;", params_h, "src/consensus/params.h pqBonsaiHeight")
+    if bonsai is not None:
+        own = find(r"\bconsensus\.pqBonsaiHeight\s*=\s*([^;]+?)\s*;", where + " pqBonsaiHeight", False)
+        bonsai = height(bonsai if own is None else own)
     out = {
         "vault_protocol_version": number(find(vault % "nProtocolVersion", where + " nProtocolVersion", True)),
         "vault_activation_height": height(find(vault % "nActivationHeight", where + " nActivationHeight", True)),
+        # PQREADY, the slot below Vault (doc/pqready.md): the height the compiled parameters name. Nothing is
+        # implied here: only regtest's -nuparams path puts an unnamed PQREADY at Vault's height.
+        "pqready_activation_height": height(find(pqready % "nActivationHeight", where + " PQREADY nActivationHeight", True)),
         "pq_falcon_height": height(falcon),
+        "pq_coinbase_step1_height": pq_coinbase["pq_coinbase_step1_height"],
+        "pq_coinbase_step2_height": pq_coinbase["pq_coinbase_step2_height"],
         "vault_min_set_maturity": number(maturity),
         "ydf_mandate_end_height": None if ydf is None else height(ydf),
     }
+    if "sapling_no_deposit_height" in pq_coinbase:
+        out["sapling_no_deposit_height"] = pq_coinbase["sapling_no_deposit_height"]
+    if bonsai is not None:
+        out["pq_bonsai_height"] = bonsai
+    # The PQ coinbase peer minimum (pqready plan RC-3, PQ-D26): nPQCoinbaseProtocolVersion, which a network
+    # that sets it advertises and asks of every peer from its step 1 height on. Unset or 0 (or a line without
+    # the field): 0 and no height. A named constant resolves through src/version.h.
+    def plain_int(field):
+        tok = find(r"\bconsensus\.%s\s*=\s*([^;]+?)\s*;" % field, where + " " + field, False)
+        if tok is None:
+            tok = optional(r"\bint\s+%s\s*=\s*([^;]+?)\s*;" % field, params_h, "src/consensus/params.h " + field)
+        if tok is not None and not re.fullmatch(r"(0[xX])?[0-9a-fA-F]+", tok):
+            tok = one(r"static const int %s\s*=\s*([^;]+?)\s*;" % re.escape(tok), version_h, "src/version.h " + tok)
+        return 0 if tok is None else number(tok)
+    peer_min = plain_int("nPQCoinbaseProtocolVersion")
+    out["pq_peer_min_protocol_version"] = peer_min
+    out["pq_peer_min_protocol_version_height"] = (pq_coinbase["pq_coinbase_step1_height"] if peer_min
+                                                  else "NO_ACTIVATION_HEIGHT")
+    # The post-quantum features of 6.25.0-beta7 (doc/pqready.md): their common first-use height (0: none of
+    # its own, and no peer minimum yet) and the peer protocol version it brings. Policy, compared on every line.
+    out["pq_features_use_height"] = plain_int("nPQFeaturesUseHeight")
+    out["pq_features_protocol_version"] = plain_int("nPQFeaturesProtocolVersion")
     if upgrades is not None:
         upgrades_h, upgrades_cpp = upgrades
         own = find(vault % "nBranchId", where + " Vault nBranchId", False)
         out["vault_branch_id"] = (branch_id(own, upgrades_h, where + " Vault nBranchId") if own is not None
                                   else table_branch_id(upgrades_cpp, upgrades_h, "Vault"))
+        own = find(pqready % "nBranchId", where + " PQReady nBranchId", False)
+        out["pqready_branch_id"] = (branch_id(own, upgrades_h, where + " PQReady nBranchId") if own is not None
+                                    else table_branch_id(upgrades_cpp, upgrades_h, "PQReady"))
         if chain is not None:
             shadow = r"vUpgrades\[Consensus::UPGRADE_SHADOW\]\.nBranchId\s*=\s*([^;]+?)\s*;"
             own = find(shadow, where + " Shadow nBranchId", False)
@@ -230,6 +321,7 @@ def extract(read):
     chainparams = read("src/chainparams.cpp")
     params_h = strip_comments(read("src/consensus/params.h"))
     version_h = strip_comments(read("src/version.h"))
+    required_fields(params_h, version_h)
     params_cpp = strip_comments(read("src/yellowback/params.cpp"))
     upgrades = (strip_comments(read("src/consensus/upgrades.h")), strip_comments(read("src/consensus/upgrades.cpp")))
     out = {"version": {}}
@@ -237,15 +329,15 @@ def extract(read):
         tok = optional(r"static const int %s\s*=\s*([^;]+?)\s*;" % const, version_h, "src/version.h " + const)
         out["version"][const] = None if tok is None else number(tok)
     for name, cls in NETWORKS:
-        out[name] = network_params(chainparams, params_h, cls, name, upgrades=upgrades)
+        out[name] = network_params(chainparams, params_h, cls, name, upgrades=upgrades, version_h=version_h)
     out["test"] = {}
     for profile, cls in TESTNET_PROFILES:
         if profile in SHADOW_PROFILES:
             out["test"][profile] = network_params(chainparams, params_h, cls, "test " + profile,
-                                                  chain=SHADOW_CHAIN, upgrades=upgrades)
+                                                  chain=SHADOW_CHAIN, upgrades=upgrades, version_h=version_h)
         else:
             out["test"][profile] = network_params(chainparams, params_h, cls, "test " + profile, base=TESTNET_BASE,
-                                                  upgrades=upgrades)
+                                                  upgrades=upgrades, version_h=version_h)
     yb = {}
     for fn in YB_COLUMNS:
         body = brace_body(params_cpp, "const Params& %s()" % fn)
@@ -303,6 +395,41 @@ def fast_ydf_problems(test):
                 "release-candidate cut (the fast-testnet tip plus 400 blocks)"
                 % (FAST_YDF_END_CONSTANT, PROVISIONAL_FAST_YDF_MANDATE_END_HEIGHT)]
     return []
+
+
+def r12_applies(stage, version, test):
+    """Whether R12 binds a tag at STAGE named VERSION: from R12_FROM on. A tree named by no version (or by one
+    not of the release shape) is bound when it carries the features' protocol version."""
+    m = re.match(r"^(\d+)\.(\d+)\.(\d+)(?:-(beta|rc)?([1-9]\d*))?\Z", version or "")
+    if not m:
+        return bool(test.get("fast", {}).get("pq_features_protocol_version"))
+    pre, n = m.group(4), int(m.group(5) or 0)
+    build = n if pre == "beta" else 25 + n if pre == "rc" else 50 + n
+    return tuple(int(g) for g in m.groups()[:3]) + (build,) >= R12_FROM
+
+
+def pq_features_problems(test, main=None):
+    """R12: testnet-yb-fast's first-use height of the post-quantum features is the one chosen at the cut. Unset,
+    the release would relay and mine them at once and would keep peers that refuse them. No other public
+    network names a first-use height, a peer version or a Bonsai height."""
+    fast = test.get("fast", {})
+    use, version = fast.get("pq_features_use_height"), fast.get("pq_features_protocol_version")
+    problems = []
+    if not _height_set(use):
+        problems.append("R12: testnet-yb-fast's first-use height of the post-quantum features (nPQFeaturesUseHeight) "
+                        "is unset; set it at the release cut")
+    elif use <= PQ_FEATURES_USE_HEIGHT_ABOVE:
+        problems.append("R12: testnet-yb-fast's first-use height of the post-quantum features (nPQFeaturesUseHeight) "
+                        "must be above %d (got %d)" % (PQ_FEATURES_USE_HEIGHT_ABOVE, use))
+    if version != PQ_FEATURES_PROTOCOL_VERSION:
+        problems.append("R12: testnet-yb-fast's peer protocol version of the post-quantum features "
+                        "(nPQFeaturesProtocolVersion) must be %d (got %r)" % (PQ_FEATURES_PROTOCOL_VERSION, version))
+    for name, net in [("mainnet", main or {})] + [(PROFILE_NAMES[p], test.get(p, {})) for p in SHADOW_PROFILES]:
+        for key, unset in (("pq_features_use_height", 0), ("pq_features_protocol_version", 0),
+                           ("pq_bonsai_height", "NO_ACTIVATION_HEIGHT")):
+            if net.get(key, unset) != unset:
+                problems.append("R12: %s must not name %s (got %r)" % (name, key, net[key]))
+    return problems
 
 
 # R10 (the beta3 cut): the release notes a tag publishes exist and carry no placeholder. The release job
@@ -382,6 +509,26 @@ def shadow_id_problems(main, test):
     return problems
 
 
+def pqready_order_problems(main, test):
+    """R11 (doc/pqready.md), an invariant at every stage: a network that names a Vault height names a PQREADY
+    height at or below it. The node refuses any other compiled schedule at start-up (src/init.cpp); this is
+    the same rule at release time, before a binary runs. A document with no PQREADY height at all (a tree
+    from before the slot) has no such rule."""
+    problems = []
+    nets = [("mainnet", main)] + [(PROFILE_NAMES[p], test.get(p, {})) for p, _ in TESTNET_PROFILES]
+    for name, net in nets:
+        if "pqready_activation_height" not in net:
+            continue
+        vault, pq = net.get("vault_activation_height"), net["pqready_activation_height"]
+        if not isinstance(vault, int) or isinstance(vault, bool):
+            continue
+        if not isinstance(pq, int) or isinstance(pq, bool):
+            problems.append("R11: %s names an UPGRADE_VAULT height (%d) and no UPGRADE_PQREADY height" % (name, vault))
+        elif pq > vault:
+            problems.append("R11: %s activates UPGRADE_PQREADY (%d) above UPGRADE_VAULT (%d)" % (name, pq, vault))
+    return problems
+
+
 def release_problems(doc, stage="final", release_version=None):
     """The release rules for a tag of this tree at STAGE, named RELEASE_VERSION when known (audit W3-P-1 part C;
     testnet plan §5.1).
@@ -395,6 +542,8 @@ def release_problems(doc, stage="final", release_version=None):
            R8: the shadow-fork split height H_S is set; R9: testnet-yb-fast's YDF mandate end is set and
            is not the provisional value.
     final  R1-R9: mainnet's height and set, per testnet profile both or neither, H_S, and R9.
+    Every stage also has R11: a Vault height comes with a PQREADY height at or below it (pqready_order_problems);
+    and, from 6.25.0-beta7 on (r12_applies), R12: testnet-yb-fast's first-use height of the post-quantum features.
     A parse failure never reaches here."""
     if stage not in STAGES:
         raise ValueError("unknown release stage %r" % (stage,))
@@ -415,6 +564,9 @@ def release_problems(doc, stage="final", release_version=None):
     if test.get("legacy", {}).get("vault_activation_height") != "NO_ACTIVATION_HEIGHT":
         problems.append("R7: testnet-legacy must never set an UPGRADE_VAULT activation height")
     problems.extend(shadow_id_problems(main, test))
+    problems.extend(pqready_order_problems(main, test))
+    if r12_applies(stage, release_version, test):
+        problems.extend(pq_features_problems(test, main))
     if stage == "beta":
         if r9_applies(stage, release_version):
             problems.extend(fast_ydf_problems(test))
@@ -458,12 +610,25 @@ def release_problems(doc, stage="final", release_version=None):
     return problems
 
 
+def skipped(a, b):
+    """The LINE_OPTIONAL keys only one of the two documents has, on any network: what compare leaves out."""
+    names_a, names_b = ({key.rsplit(".", 1)[-1] for key, _ in flatten(d)} for d in (a, b))
+    return sorted(k for k in LINE_OPTIONAL if (k in names_a) != (k in names_b))
+
+
+def skipped_lines(a, b):
+    return ["skipped: only one line has %s" % key for key in skipped(a, b)]
+
+
 def compare(a, b):
     fa, fb = dict(flatten(a)), dict(flatten(b))
+    leave_out = skipped(a, b)
     bad = []
     for key in sorted(set(fa) | set(fb)):
         if key.startswith("version.") and key[len("version."):] not in VERSION_COMPARED:
             continue
+        if key.rsplit(".", 1)[-1] in leave_out:
+            continue  # a rule only one line carries (LINE_OPTIONAL): nothing to compare it with; skipped() names it
         if fa.get(key) != fb.get(key):
             bad.append("%s: %r != %r" % (key, fa.get(key), fb.get(key)))
     return bad
@@ -542,11 +707,15 @@ def main(argv):
     bad = compare(loaded_a, loaded_b)
     if args.release == "main":
         bad.extend(release_problems(loaded_a, stage or "final", args.release_version))
+    left_out = skipped_lines(loaded_a, loaded_b)
+    for line in left_out:
+        print(line)
     for line in bad:
         print("DIFFERENT %s" % line)
     if bad:
         return 1
-    print("Vault chain parameters identical on both lines")
+    print("Vault chain parameters identical on both lines" +
+          (", apart from the %d skipped above" % len(left_out) if left_out else ""))
     return 0
 
 

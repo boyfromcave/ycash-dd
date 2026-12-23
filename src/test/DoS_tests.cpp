@@ -229,7 +229,7 @@ BOOST_DATA_TEST_CASE(DoS_mapOrphans, boost::unit_test::data::xrange(static_cast<
     BOOST_CHECK(mapOrphanTransactionsByPrev.empty());
 }
 
-// Audit 07/F-6: before UPGRADE_VAULT the orphan bound stays 5,000 bytes; once it is active at the next block an
+// Audit 07/F-6: before UPGRADE_PQREADY (UPGRADE_VAULT until the split) the orphan bound stays 5,000 bytes; once it is active at the next block an
 // SLH-DSA-sized orphan (a 7,938-byte scriptSig, ~8 KB) and a two-input consolidation (~16 KB) are parked, up to
 // MAX_ORPHAN_TX_SIZE_VAULT (99,999) bytes, the 6.20.0 line's bound.
 BOOST_AUTO_TEST_CASE(DoS_pq_sized_orphans)
@@ -250,14 +250,14 @@ BOOST_AUTO_TEST_CASE(DoS_pq_sized_orphans)
     BOOST_CHECK(GetSerializeSize(slhTx, SER_NETWORK, slhTx.nVersion) > MAX_ORPHAN_TX_SIZE);
 
     // before activation: unchanged (5,000 bytes)
-    UpdateNetworkUpgradeParameters(Consensus::UPGRADE_VAULT, Consensus::NetworkUpgrade::NO_ACTIVATION_HEIGHT);
+    UpdateNetworkUpgradeParameters(Consensus::UPGRADE_PQREADY, Consensus::NetworkUpgrade::NO_ACTIVATION_HEIGHT);
     BOOST_CHECK(!AddOrphanTx(slhTx, 1));
     BOOST_CHECK(AddOrphanTx(SizedOrphan(MAX_ORPHAN_TX_SIZE), 1));
     BOOST_CHECK(!AddOrphanTx(SizedOrphan(MAX_ORPHAN_TX_SIZE + 1), 1));
     BOOST_CHECK_EQUAL(mapOrphanTransactions.size(), 1U);
 
-    // UPGRADE_VAULT active at chainActive.Height() + 1
-    UpdateNetworkUpgradeParameters(Consensus::UPGRADE_VAULT, chainActive.Height() + 1);
+    // UPGRADE_PQREADY active at chainActive.Height() + 1 (no Vault height: SLH-DSA spends exist from PQREADY)
+    UpdateNetworkUpgradeParameters(Consensus::UPGRADE_PQREADY, chainActive.Height() + 1);
     BOOST_CHECK(AddOrphanTx(slhTx, 2));
     BOOST_CHECK_EQUAL(MAX_ORPHAN_TX_SIZE_VAULT, 99999U);
     BOOST_CHECK(AddOrphanTx(SizedOrphan(16100), 2));                     // two SLH-DSA inputs
@@ -269,12 +269,12 @@ BOOST_AUTO_TEST_CASE(DoS_pq_sized_orphans)
 
     // active only from the block after next: still 5,000 bytes
     LimitOrphanTxSize(0);
-    UpdateNetworkUpgradeParameters(Consensus::UPGRADE_VAULT, chainActive.Height() + 2);
+    UpdateNetworkUpgradeParameters(Consensus::UPGRADE_PQREADY, chainActive.Height() + 2);
     BOOST_CHECK(!AddOrphanTx(slhTx, 3));
 
     LimitOrphanTxSize(0);
     BOOST_CHECK(mapOrphanTransactionsByPrev.empty());
-    UpdateNetworkUpgradeParameters(Consensus::UPGRADE_VAULT, Consensus::NetworkUpgrade::NO_ACTIVATION_HEIGHT);
+    UpdateNetworkUpgradeParameters(Consensus::UPGRADE_PQREADY, Consensus::NetworkUpgrade::NO_ACTIVATION_HEIGHT);
     SelectParams(CBaseChainParams::MAIN);
 }
 

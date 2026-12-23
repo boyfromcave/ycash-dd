@@ -118,6 +118,25 @@ BASE_SCRIPTS= [
     'vault_bridge.py',
     # A reorg below Falcon's height evicts Falcon (OP_CHECKPQSIG scheme 0x02) spends (quantum review F-1).
     'vault_pq_reorg.py',
+    # PQREADY, the post-quantum signatures' own upgrade before Vault: the Falcon eviction with PQREADY alone;
+    # PQREADY and Vault at one height (a chain with a Vault height alone reindexes unchanged); one after the
+    # other with gaps 10 and 1.
+    'vault_pq_reorg.py --pqready-only',
+    'pqready_same_height.py',
+    # The recorded chain of a ycashd from before the split (golden/pqready_presplit_chain.json.gz), replayed.
+    'pqready_presplit_chain.py',
+    'pqready_then_vault.py',
+    'pqready_then_vault.py --gap=1',
+    # Reorgs across both boundaries, a vault-shaped and an intent-shaped output made before Vault, -reindex.
+    'pqready_vault_reorg.py',
+    # The PQREADY coinbase rule: post-quantum coinbase spent without shielding (step 1), then required (step 2).
+    'pqready_coinbase.py',
+    'pqready_mining_key.py',          # no -mineraddress: the wallet's own post-quantum mining address from step 2
+    'pqready_coinbase_tag.py',        # v1 and v2 price tags in the coinbases around step 2
+    'pqready_coinbase_scheme.py',     # a coinbase does not pay a registered scheme that is not active (from step 1)
+    'pq_features_peer_minimum.py',    # beta7: 270400 and 270300 as peer minimums, the options' refusals, getblockchaininfo.pqfeatures
+    'pqready_coinbase_heights.py',    # start-up: the changed-height guard (-reindex), the founders' reward schedule rule
+    'pqready_mining_live.py',         # a running miner across step 2: one generate call, a long poll, -mineraddress, a locked wallet
     # The vault database prunes its undo records UNDO_KEEP blocks back (audit 07/F-7): 4,100 blocks, restarts.
     'vault_undo_prune.py',
     # Template-spend relay policy with standardness enforced (-acceptnonstdtxn=0; audit 01/V-4).

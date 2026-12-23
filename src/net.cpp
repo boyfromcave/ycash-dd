@@ -107,6 +107,13 @@ unsigned short GetListenPort()
     return (unsigned short)(GetArg("-port", Params().GetDefaultPort()));
 }
 
+// pqready plan RC-3: a network with a PQ coinbase or a PQ features protocol version (the fast testnet only)
+// advertises the largest; every other network advertises PROTOCOL_VERSION as before. Serialization still uses PROTOCOL_VERSION.
+int AdvertisedProtocolVersion(const Consensus::Params& params)
+{
+    return std::max({PROTOCOL_VERSION, params.nPQCoinbaseProtocolVersion, params.nPQFeaturesProtocolVersion});
+}
+
 // find 'best' local address for a particular peer
 bool GetLocal(CService& addr, const CNetAddr *paddrPeer)
 {
@@ -459,16 +466,17 @@ void CNode::CloseSocketDisconnect()
 void CNode::PushVersion()
 {
     int nBestHeight = g_signals.GetHeight().get_value_or(0);
+    const int nAdvertisedVersion = AdvertisedProtocolVersion(Params().GetConsensus());
 
     int64_t nTime = GetTime();
     CAddress addrYou = (addr.IsRoutable() && !IsProxy(addr) ? addr : CAddress(CService("0.0.0.0",0)));
     CAddress addrMe = GetLocalAddress(&addr);
     GetRandBytes((unsigned char*)&nLocalHostNonce, sizeof(nLocalHostNonce));
     if (fLogIPs)
-        LogPrint("net", "send version message: version %d, blocks=%d, us=%s, them=%s, peer=%d\n", PROTOCOL_VERSION, nBestHeight, addrMe.ToString(), addrYou.ToString(), id);
+        LogPrint("net", "send version message: version %d, blocks=%d, us=%s, them=%s, peer=%d\n", nAdvertisedVersion, nBestHeight, addrMe.ToString(), addrYou.ToString(), id);
     else
-        LogPrint("net", "send version message: version %d, blocks=%d, us=%s, peer=%d\n", PROTOCOL_VERSION, nBestHeight, addrMe.ToString(), id);
-    PushMessage("version", PROTOCOL_VERSION, nLocalServices, nTime, addrYou, addrMe,
+        LogPrint("net", "send version message: version %d, blocks=%d, us=%s, peer=%d\n", nAdvertisedVersion, nBestHeight, addrMe.ToString(), id);
+    PushMessage("version", nAdvertisedVersion, nLocalServices, nTime, addrYou, addrMe,
                 nLocalHostNonce, strSubVersion, nBestHeight, !GetBoolArg("-blocksonly", DEFAULT_BLOCKSONLY));
 }
 

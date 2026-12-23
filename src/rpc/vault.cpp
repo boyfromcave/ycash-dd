@@ -676,7 +676,7 @@ CPubKey WalletKeyParam(const UniValue& v, const std::string& name)
 }
 
 /** The script flags a wallet-signed input is checked under: standard, plus the vault flags of the
- *  next block (OP_CHECKPQSIG is a bad opcode without SCRIPT_VERIFY_VAULT; quantum spec §5.2). */
+ *  next block (OP_CHECKPQSIG is a bad opcode without SCRIPT_VERIFY_PQ; quantum spec §5.2). */
 unsigned int SignFlags() { return STANDARD_SCRIPT_VERIFY_FLAGS | GetVaultScriptFlags(NextHeight(), Params().GetConsensus()); }
 
 /** A new post-quantum key of scheme from this wallet's HD seed (quantum plan §4.6). Scheme 2
@@ -753,7 +753,7 @@ std::vector<std::pair<COutPoint, CAmount>> EligibleCoins(const std::set<COutPoin
         CTxOut utxo;
         int height;
         if (!GetCoin(op, utxo, height) || height < 0 || utxo != c.tx->vout[c.i]) continue;   // spent, or not confirmed
-        if (c.fIsCoinbase && shieldCoinbase) {
+        if (c.fIsCoinbase && shieldCoinbase && !IsCoinbaseShieldingWaived(Params().GetConsensus(), NextHeight(), spk)) {   // the PQREADY coinbase rule
             if (coinbaseValue) *coinbaseValue += c.Value();
             continue;
         }
@@ -1905,7 +1905,7 @@ void FundFromAddress(CMutableTransaction& mtx, const yellowback::AddressChoice& 
         CTxOut utxo;
         int height;
         if (!GetCoin(op, utxo, height) || height < 0 || utxo != c.tx->vout[c.i]) continue;   // spent, or not confirmed
-        if (c.fIsCoinbase && shieldCoinbase) { coinbaseValue += c.Value(); continue; }
+        if (c.fIsCoinbase && shieldCoinbase && !IsCoinbaseShieldingWaived(Params().GetConsensus(), NextHeight(), only)) { coinbaseValue += c.Value(); continue; }   // the PQREADY coinbase rule
         eligible.emplace_back(op, c.Value());
     }
     // Defence in depth (the coin locks already keep every YED output out of AvailableCoins): a coin the Yellowback

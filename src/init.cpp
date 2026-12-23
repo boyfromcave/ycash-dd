@@ -511,6 +511,9 @@ std::string HelpMessage(HelpMessageMode mode)
 
 #ifdef ENABLE_WALLET
     strUsage += CWallet::GetWalletHelpString(showDebug);
+    // Options of features this build may not have yet: shown from the build that has them.
+    if (IsPQFeatureBuilt(PQFeature::SHARED))
+        strUsage += HelpMessageOpt("-pqsharesigs", strprintf(_("Sign coins of one post-quantum address in a transaction with one shared signature (default: %u)"), DEFAULT_PQ_SHARE_SIGS));
 #endif
 
 #if ENABLE_ZMQ
@@ -541,9 +544,13 @@ std::string HelpMessage(HelpMessageMode mode)
         strUsage += HelpMessageOpt("-stopafterblockimport", strprintf("Stop running after importing blocks from disk (default: %u)", DEFAULT_STOPAFTERBLOCKIMPORT));
         strUsage += HelpMessageOpt("-nuparams=hexBranchId:activationHeight", "Use given activation height for specified network upgrade (regtest-only)");
         strUsage += HelpMessageOpt("-acceptnonstdtxn", "Accept non-standard transactions into the mempool (regtest-only) (default: 1; 0 enforces the standardness policy)");
-        strUsage += HelpMessageOpt("-pqfalcon", "Admit OP_CHECKPQSIG scheme 0x02 (FN-DSA-512) from the vault upgrade, as -pqfalconheight=0 (regtest-only) (default: 0)");
-        strUsage += HelpMessageOpt("-pqfalconheight=<h>", "Admit OP_CHECKPQSIG scheme 0x02 (FN-DSA-512) from height <h> once the vault upgrade is active (regtest-only)");
+        strUsage += HelpMessageOpt("-pqfalcon", "Admit OP_CHECKPQSIG scheme 0x02 (FN-DSA-512) from the PQREADY upgrade, as -pqfalconheight=0 (regtest-only) (default: 0)");
+        strUsage += HelpMessageOpt("-pqfalconheight=<h>", "Admit OP_CHECKPQSIG scheme 0x02 (FN-DSA-512) from height <h> once the PQREADY upgrade is active (regtest-only)");
+        strUsage += HelpMessageOpt("-pqcoinbaseheight=<h>", "Step 1 of the post-quantum coinbase rule: from height <h> a coinbase output paying a post-quantum address is spent without being shielded first (regtest-only) (default: the PQREADY upgrade's height)");
+        strUsage += HelpMessageOpt("-pqcoinbaseonlyheight=<h>", "Step 2 of the post-quantum coinbase rule: from height <h> a coinbase pays post-quantum addresses only, and no coinbase must be shielded before it is spent; above -pqcoinbaseheight (regtest-only) (default: never)");
         strUsage += HelpMessageOpt("-eqparams=hexBranchId:N:K", "Use given equihash parameters for specified network upgrade");
+        strUsage += HelpMessageOpt("-pqfeaturesuseheight=<h>", "First-use height of shared post-quantum signatures and Falcon multisig (policy, doc/pqready.md); 0 or at or above the PQREADY upgrade's height (regtest-only) (default: 0, none)");
+        strUsage += HelpMessageOpt("-pqfeaturesprotocolversion=<v>", "The protocol version this node advertises, if above its own, and asks of its peers from tip -pqfeaturesuseheight minus 1 (regtest-only) (default: 0, none)");
         strUsage += HelpMessageOpt("-nurejectoldversions", strprintf("Reject peers that don't know about the current epoch (regtest-only) (default: %u)", DEFAULT_NU_REJECT_OLD_VERSIONS));
         strUsage += HelpMessageOpt(
                 "-fundingstream=streamId:startHeight:endHeight:comma_delimited_addresses",
@@ -1008,6 +1015,27 @@ void InitLogging()
     std::terminate();
 };
 
+// The PQREADY schedule rules of AppInit2 as a function of a network's final schedule, so that the compiled
+// case has a unit test: regtest cannot reach "Vault without PQREADY", since -nuparams implies PQREADY there.
+// Returns the start-up error, or an empty string for a schedule the node accepts.
+std::string PQReadyScheduleError(const Consensus::Params& consensus)
+{
+    const auto& upgrades = consensus.vUpgrades;
+    const int pqHeight = upgrades[Consensus::UPGRADE_PQREADY].nActivationHeight;
+    const int vaultHeight = upgrades[Consensus::UPGRADE_VAULT].nActivationHeight;
+    if (pqHeight != Consensus::NetworkUpgrade::NO_ACTIVATION_HEIGHT) {
+        const int saplingHeight = upgrades[Consensus::UPGRADE_SAPLING].nActivationHeight;
+        if (saplingHeight == Consensus::NetworkUpgrade::NO_ACTIVATION_HEIGHT || saplingHeight > pqHeight) {
+            return "The PQREADY upgrade requires Sapling active at or below its height (quantum spec R-A3: OP_CHECKPQSIG is defined for v4 transactions only)";
+        }
+    }
+    if (vaultHeight != Consensus::NetworkUpgrade::NO_ACTIVATION_HEIGHT &&
+        (pqHeight == Consensus::NetworkUpgrade::NO_ACTIVATION_HEIGHT || pqHeight > vaultHeight)) {
+        return "The Vault upgrade requires PQREADY active at or below its height (vault owners are post-quantum keys)";
+    }
+    return "";
+}
+
 /** Initialize bitcoin.
  *  @pre Parameters should be parsed and config file should be read.
  */
@@ -1310,11 +1338,12 @@ bool AppInit2(boost::thread_group& threadGroup, CScheduler& scheduler)
 #ifdef ENABLE_MINING
     if (mapArgs.count("-mineraddress")) {
         CTxDestination addr = keyIO.DecodeDestination(mapArgs["-mineraddress"]);
-        if (IsValidDestination(addr) && !IsKeyDestination(addr)) {
-            // The miner pays a P2PKH script (GetMinerAddress); a P2SH or post-quantum (sq…) address is refused here
-            // rather than failing at the first block template.
+        if (IsValidDestination(addr) && !IsKeyDestination(addr) && !IsPQKeyDestination(addr)) {
+            // The miner pays a P2PKH script (GetMinerAddress); a P2SH address is refused here rather than failing
+            // at the first block template. A post-quantum (sq…) address is paid from the PQREADY upgrade (the
+            // PQREADY coinbase rule): it is judged below, once the network's final upgrade schedule is known.
             return InitError(strprintf(
-                _("Invalid address for -mineraddress=<addr>: '%s' (a transparent address must be P2PKH; P2SH and post-quantum addresses are not supported)"),
+                _("Invalid address for -mineraddress=<addr>: '%s' (a transparent address must be P2PKH; P2SH is not supported)"),
                 mapArgs["-mineraddress"]));
         }
         if (!IsValidDestination(addr)) {
@@ -1385,6 +1414,19 @@ bool AppInit2(boost::thread_group& threadGroup, CScheduler& scheduler)
                 return InitError(strprintf("Invalid network upgrade (%s)", vDeploymentParams[0]));
             }
         }
+        // Regtest only (this block): a Vault height with no PQREADY height implies PQREADY at the same
+        // height, so -nuparams=6d5b7a31:<h> alone keeps meaning what it meant before the split (the
+        // epoch at <h> is Vault's; PQREADY's branch ID is in force at no height). Compiled chain
+        // parameters get no such help: the check below refuses them.
+        {
+            const Consensus::Params& consensus = chainparams.GetConsensus();
+            if (consensus.vUpgrades[Consensus::UPGRADE_PQREADY].nActivationHeight == Consensus::NetworkUpgrade::NO_ACTIVATION_HEIGHT &&
+                consensus.vUpgrades[Consensus::UPGRADE_VAULT].nActivationHeight != Consensus::NetworkUpgrade::NO_ACTIVATION_HEIGHT) {
+                UpdateNetworkUpgradeParameters(Consensus::UPGRADE_PQREADY, consensus.vUpgrades[Consensus::UPGRADE_VAULT].nActivationHeight);
+                LogPrintf("Setting network upgrade activation parameters for %s to height=%d (implied by the Vault height)\n",
+                          HexInt(NetworkUpgradeInfo[Consensus::UPGRADE_PQREADY].nBranchId), consensus.vUpgrades[Consensus::UPGRADE_VAULT].nActivationHeight);
+            }
+        }
     }
 
     // Quantum spec R-A3, checked on every network's final upgrade schedule (compiled chainparams
@@ -1399,6 +1441,123 @@ bool AppInit2(boost::thread_group& threadGroup, CScheduler& scheduler)
         if (vaultHeight != Consensus::NetworkUpgrade::NO_ACTIVATION_HEIGHT &&
             (saplingHeight == Consensus::NetworkUpgrade::NO_ACTIVATION_HEIGHT || saplingHeight > vaultHeight)) {
             return InitError("The Vault upgrade requires Sapling active at or below its height (quantum spec R-A3: the vault opcodes are defined for v4 transactions only)");
+        }
+    }
+
+    // PQREADY carries OP_CHECKPQSIG, which is defined over the ZIP-243 sighash of v4 transactions only
+    // (R-A3 starts with it), so it has Vault's schedule rule; and Vault requires it: every vault
+    // owner is a post-quantum key. Equal heights are a schedule (the epoch is then Vault's).
+    // (As for Vault above, this line has no v5 type, so NU5 needs no guard here.)
+    // The two rules are PQReadyScheduleError, above AppInit2.
+    {
+        const std::string scheduleError = PQReadyScheduleError(chainparams.GetConsensus());
+        if (!scheduleError.empty()) {
+            return InitError(scheduleError);
+        }
+    }
+
+    // The PQREADY coinbase rule's two heights (PQREADY plan PQ-D22; doc/pqready.md). Regtest reads
+    // them here, after -nuparams: step 1 is PQREADY's height unless -pqcoinbaseheight=<h>, step 2 is
+    // unset unless -pqcoinbaseonlyheight=<h>. Then the order, on every network's final parameters:
+    // step 1 at or above PQREADY; step 2 strictly above step 1 and never without it; and step 2 not
+    // below the end of the development-fund mandate, whose required output pays a script that is not
+    // post-quantum (ContextualCheckBlock), nor at a height where the founders' reward of before the
+    // Ycash upgrade is still required (the same), so that no height has two rules no coinbase can meet.
+    // No rule ties the heights to a scheme's: scheme 0x01 is active wherever step 1 is, so a coinbase
+    // that meets bad-cb-pq-scheme-inactive always exists.
+    {
+        const bool fRegtest = chainparams.NetworkIDString() == "regtest";
+        if ((mapArgs.count("-pqcoinbaseheight") || mapArgs.count("-pqcoinbaseonlyheight")) && !fRegtest) {
+            return InitError("-pqcoinbaseheight and -pqcoinbaseonlyheight may only be used on regtest.");
+        }
+        if (fRegtest) {
+            // A decimal integer in [0, INT_MAX]: GetArg would read "abc" as 0.
+            int32_t step1 = chainparams.GetConsensus().vUpgrades[Consensus::UPGRADE_PQREADY].nActivationHeight;
+            int32_t step2 = Consensus::NetworkUpgrade::NO_ACTIVATION_HEIGHT;
+            if (mapArgs.count("-pqcoinbaseheight") &&
+                (!ParseInt32(mapArgs["-pqcoinbaseheight"], &step1) || step1 < 0)) {
+                return InitError("-pqcoinbaseheight must be a block height (>= 0).");
+            }
+            if (mapArgs.count("-pqcoinbaseonlyheight") &&
+                (!ParseInt32(mapArgs["-pqcoinbaseonlyheight"], &step2) || step2 < 0)) {
+                return InitError("-pqcoinbaseonlyheight must be a block height (>= 0).");
+            }
+            UpdateRegtestPQCoinbaseHeights(step1, step2);
+        }
+        const Consensus::Params& consensus = chainparams.GetConsensus();
+        const int pqHeight = consensus.vUpgrades[Consensus::UPGRADE_PQREADY].nActivationHeight;
+        const int step1 = consensus.nPQCoinbaseHeight;
+        const int step2 = consensus.nPQCoinbaseOnlyHeight;
+        const int never = Consensus::NetworkUpgrade::NO_ACTIVATION_HEIGHT;
+        if (step1 != never && (pqHeight == never || step1 < pqHeight)) {
+            return InitError("The post-quantum coinbase height (step 1) requires PQREADY active at or below it");
+        }
+        if (step2 != never && step1 == never) {
+            return InitError("The post-quantum-only coinbase height (step 2) requires a post-quantum coinbase height (step 1)");
+        }
+        if (step2 != never && step2 <= step1) {
+            return InitError("The post-quantum-only coinbase height (step 2) must be above the post-quantum coinbase height (step 1)");
+        }
+        if (step2 != never && step2 < chainparams.GetYdfMandateEndHeight()) {
+            return InitError("The post-quantum-only coinbase height (step 2) must not be below the end of the development-fund mandate");
+        }
+        if (step2 != never && !consensus.NetworkUpgradeActive(step2, Consensus::UPGRADE_YCASH) &&
+            step2 <= consensus.GetLastFoundersRewardBlockHeight(step2)) {
+            return InitError("The post-quantum-only coinbase height (step 2) must not be at a height that still requires the founders' reward (before the Ycash upgrade)");
+        }
+        if (step1 != never) {
+            LogPrintf("Post-quantum coinbase rule: step 1 at height %d, step 2 %s\n", step1,
+                      step2 != never ? strprintf("at height %d", step2) : std::string("unset"));
+        }
+#ifdef ENABLE_MINING
+        // A post-quantum -mineraddress (let through above, before the schedule was final): the miner pays its
+        // script from the PQREADY upgrade (before step 1 its reward is shielded like any coinbase), so it is
+        // accepted on a network that has the upgrade, and refused by name otherwise. So is one whose scheme this
+        // network never admits (its reward could never be spent); a scheme with a later height is the template's
+        // check (PQCoinbaseMinerAddressRefusal).
+        if (mapArgs.count("-mineraddress")) {
+            const CTxDestination minerDest = keyIO.DecodeDestination(mapArgs["-mineraddress"]);
+            if (IsPQKeyDestination(minerDest) && pqHeight == never) {
+                return InitError(strprintf(
+                    _("Invalid address for -mineraddress=<addr>: '%s' (a post-quantum address is paid from the PQREADY upgrade, which this network does not have; a transparent address must be P2PKH; P2SH is not supported)"),
+                    mapArgs["-mineraddress"]));
+            }
+            if (IsPQKeyDestination(minerDest) && consensus.pqFalconHeight == never &&
+                std::get<CPQKeyID>(minerDest).scheme == pq::SCHEME_FN_DSA_512) {
+                return InitError(strprintf(
+                    _("Invalid address for -mineraddress=<addr>: '%s' (an FN-DSA-512 address: this network has no height for that signature scheme, so the reward could never be spent; use an SLH-DSA-SHA2-128s address)"),
+                    mapArgs["-mineraddress"]));
+            }
+        }
+#endif
+    }
+
+    // The post-quantum features of 6.25.0-beta7 (doc/pqready.md): the regtest options, after -nuparams, then the
+    // order of the heights on every network.
+    {
+        const bool fRegtest = chainparams.NetworkIDString() == "regtest";
+        if (!fRegtest) {
+            for (const char* opt : {"-pqfeaturesuseheight", "-pqfeaturesprotocolversion"}) {
+                if (mapArgs.count(opt)) return InitError(strprintf("%s may only be used on regtest.", opt));
+            }
+        } else {
+            int32_t useHeight = 0;
+            int32_t version = 0;
+            if (mapArgs.count("-pqfeaturesuseheight") &&
+                (!ParseInt32(mapArgs["-pqfeaturesuseheight"], &useHeight) || useHeight < 0)) {
+                return InitError("-pqfeaturesuseheight must be a block height (>= 0).");
+            }
+            if (mapArgs.count("-pqfeaturesprotocolversion") &&
+                (!ParseInt32(mapArgs["-pqfeaturesprotocolversion"], &version) || version < 0)) {
+                return InitError("-pqfeaturesprotocolversion must be a protocol version (>= 0).");
+            }
+            UpdateRegtestPQFeatures(useHeight, version);
+        }
+        const Consensus::Params& consensus = chainparams.GetConsensus();
+        if (const auto err = PQFeatureParamsError(consensus)) return InitError(err.value());
+        if (consensus.nPQFeaturesUseHeight != 0) {
+            LogPrintf("Post-quantum features: first use at height %d, peer protocol version %d from tip %d\n",
+                      consensus.nPQFeaturesUseHeight, consensus.nPQFeaturesProtocolVersion, consensus.nPQFeaturesUseHeight - 1);
         }
     }
 
@@ -1972,6 +2131,78 @@ bool AppInit2(boost::thread_group& threadGroup, CScheduler& scheduler)
                     }
                 }
 
+                // The PQREADY coinbase rule's two heights are no upgrades (no branch ID), so the rewind
+                // above does not see a change of either. The block tree records the heights the chain
+                // was validated under, with the height from which Falcon is active (check 2 of the rule
+                // reads it; scheme review N-1); where one differs and a block at or above the smaller of
+                // the old and the new height is in the active chain, that block was checked under another
+                // rule: refuse, and name -reindex. A reindex validates every block again and records the
+                // new heights. Not a consensus rule (doc/pqready.md, "Changed heights").
+                {
+                    const Consensus::Params& consensus = chainparams.GetConsensus();
+                    const int never = Consensus::NetworkUpgrade::NO_ACTIVATION_HEIGHT;
+                    // Falcon as check 2 reads it: active from max(pqFalconHeight, PQREADY's height).
+                    const int pqreadyHeight = consensus.vUpgrades[Consensus::UPGRADE_PQREADY].nActivationHeight;
+                    const int falconNow = consensus.pqFalconHeight == never || pqreadyHeight == never
+                                              ? never : std::max(consensus.pqFalconHeight, pqreadyHeight);
+                    int stored1 = never, stored2 = never;
+                    std::optional<int> storedFalcon;
+                    // No record: a datadir of a build without this guard, read as "neither height".
+                    const bool recorded = pblocktree->ReadPQCoinbaseHeights(stored1, stored2, storedFalcon);
+                    // Falcon matters only from step 1 (check 2), and only when it was recorded.
+                    const int step1Low = stored1 == never ? consensus.nPQCoinbaseHeight
+                                         : consensus.nPQCoinbaseHeight == never ? stored1
+                                         : std::min(stored1, consensus.nPQCoinbaseHeight);
+                    const bool falconChanged = storedFalcon.has_value() && *storedFalcon != falconNow && step1Low != never;
+                    const bool changed = stored1 != consensus.nPQCoinbaseHeight || stored2 != consensus.nPQCoinbaseOnlyHeight || falconChanged;
+                    // The highest block this node has accepted: the tip, or a block with data beyond or
+                    // beside it (accepted, so tested against the step 2 rule, and not yet connected; all
+                    // of them under -reindex-chainstate). None under -reindex.
+                    int tipHeight = 0;
+                    if (!fReindex && changed) {
+                        LOCK(cs_main);
+                        tipHeight = std::max(chainActive.Height(), 0);
+                        for (const auto& entry : mapBlockIndex)
+                            if (entry.second->nStatus & BLOCK_HAVE_DATA) tipHeight = std::max(tipHeight, entry.second->nHeight);
+                    }
+                    const auto lowOf = [&](int was, int now) {
+                        return was == never ? now : now == never ? was : std::min(was, now);
+                    };
+                    const auto changedBelowTip = [&](int was, int now) {
+                        if (was == now) return false;
+                        return tipHeight >= std::max(lowOf(was, now), 1);   // the genesis block is under neither step
+                    };
+                    const bool falconBelowTip = falconChanged &&
+                        tipHeight >= std::max({lowOf(*storedFalcon, falconNow), step1Low, 1});
+                    if (changedBelowTip(stored1, consensus.nPQCoinbaseHeight) || changedBelowTip(stored2, consensus.nPQCoinbaseOnlyHeight) ||
+                        falconBelowTip) {
+                        const auto name = [&](int h) { return h == never ? std::string("none") : strprintf("%d", h); };
+                        if (!recorded) {
+                            strLoadError = strprintf(_("This node's block database has no record of the heights of the post-quantum coinbase rule "
+                                                       "(it was written by a release without the rule), and its chain (height %d) reaches them "
+                                                       "(step 1: %s; step 2: %s), so its blocks there were not validated under the rule. "
+                                                       "You need to rebuild the database using -reindex"),
+                                                     tipHeight, name(consensus.nPQCoinbaseHeight), name(consensus.nPQCoinbaseOnlyHeight));
+                        } else {
+                            strLoadError = strprintf(_("The heights of the post-quantum coinbase rule have changed (step 1: %s, was %s; step 2: %s, was %s; "
+                                                       "Falcon: %s, was %s) and this node's chain (height %d) has blocks validated under the old ones. "
+                                                       "You need to rebuild the database using -reindex"),
+                                                     name(consensus.nPQCoinbaseHeight), name(stored1),
+                                                     name(consensus.nPQCoinbaseOnlyHeight), name(stored2),
+                                                     name(falconNow), storedFalcon ? name(*storedFalcon) : std::string("not recorded"), tipHeight);
+                        }
+                        break;
+                    }
+                    // Written when it differs, or to add the Falcon height to a record without it. A datadir with no
+                    // record on a network with neither step height (every public network) gets none: nothing to guard.
+                    const bool write = recorded ? (changed || !storedFalcon.has_value())
+                                                : (consensus.nPQCoinbaseHeight != never || consensus.nPQCoinbaseOnlyHeight != never);
+                    if (write && !pblocktree->WritePQCoinbaseHeights(consensus.nPQCoinbaseHeight, consensus.nPQCoinbaseOnlyHeight, falconNow)) {
+                        strLoadError = _("Error writing the post-quantum coinbase heights to the block database");
+                        break;
+                    }
+                }
+
                 uiInterface.InitMessage(_("Verifying blocks..."));
                 if (fHavePruned && GetArg("-checkblocks", DEFAULT_CHECKBLOCKS) > MIN_BLOCKS_TO_KEEP) {
                     LogPrintf("Prune: pruned datadir may not have more than %d blocks; -checkblocks=%d may fail\n",
@@ -2118,13 +2349,21 @@ bool AppInit2(boost::thread_group& threadGroup, CScheduler& scheduler)
     }
  #endif // !ENABLE_WALLET
 
+ #ifdef ENABLE_WALLET
+    // The built-in miner resolves its address again when the wallet is locked or unlocked (MinerAddressRefreshGate).
+    if (pwalletMain) pwalletMain->NotifyStatusChanged.connect([](CCryptoKeyStore*) { NotifyMinerWalletStatusChanged(); });
+ #endif // ENABLE_WALLET
+
     if (mapArgs.count("-mineraddress")) {
  #ifdef ENABLE_WALLET
         bool minerAddressInLocalWallet = false;
         if (pwalletMain) {
             CTxDestination addr = keyIO.DecodeDestination(mapArgs["-mineraddress"]);
-            if (const CKeyID* keyID = std::get_if<CKeyID>(&addr)) {   // a P2PKH address (step 3 refused the others)
+            if (const CKeyID* keyID = std::get_if<CKeyID>(&addr)) {   // a P2PKH address (step 3 refused P2SH)
                 minerAddressInLocalWallet = pwalletMain->HaveKey(*keyID);
+            } else if (const CPQKeyID* pqKeyID = std::get_if<CPQKeyID>(&addr)) {
+                // A post-quantum -mineraddress (the PQREADY coinbase rule): ask the keystore.
+                minerAddressInLocalWallet = pwalletMain->HavePQKey(*pqKeyID);
             } else {
                 auto zaddr = keyIO.DecodePaymentAddress(mapArgs["-mineraddress"]);
                 minerAddressInLocalWallet = std::visit(
@@ -2135,6 +2374,45 @@ bool AppInit2(boost::thread_group& threadGroup, CScheduler& scheduler)
             return InitError(_("-mineraddress is not in the local wallet. Either use a local address, or set -minetolocalwallet=0"));
         }
  #endif // ENABLE_WALLET
+
+        // The PQREADY coinbase rule, step 2: where the next block is already under it, a -mineraddress
+        // that is not post-quantum can never be paid again; say so now rather than at the first template.
+        {
+            int nNextHeight;
+            {
+                LOCK(cs_main);
+                nNextHeight = chainActive.Height() + 1;
+            }
+            if (IsPQCoinbaseStep2Active(chainparams.GetConsensus(), nNextHeight) &&
+                !IsPQKeyDestination(keyIO.DecodeDestination(mapArgs["-mineraddress"]))) {
+                return InitError(strprintf(
+                    _("Invalid address for -mineraddress=<addr>: '%s' (from height %d a coinbase pays post-quantum addresses only; set a post-quantum address)"),
+                    mapArgs["-mineraddress"], chainparams.GetConsensus().nPQCoinbaseOnlyHeight));
+            }
+            // Below it: the node starts, and says once what has to change before that height.
+            if (chainparams.GetConsensus().nPQCoinbaseOnlyHeight != Consensus::NetworkUpgrade::NO_ACTIVATION_HEIGHT &&
+                !IsPQKeyDestination(keyIO.DecodeDestination(mapArgs["-mineraddress"]))) {
+                LogPrintf("Warning: -mineraddress is not a post-quantum address. From height %d a coinbase pays post-quantum addresses only "
+                          "and this node will build no block template; a post-quantum -mineraddress is accepted now (next block %d)\n",
+                          chainparams.GetConsensus().nPQCoinbaseOnlyHeight, nNextHeight);
+            }
+            // A post-quantum -mineraddress that the next block cannot pay yet: the node starts, and every template
+            // is refused by name until the height (PQCoinbaseMinerAddressRefusal). Say so once now (scheme review N-3).
+            const CTxDestination minerDest = keyIO.DecodeDestination(mapArgs["-mineraddress"]);
+            if (const CPQKeyID* pqMiner = std::get_if<CPQKeyID>(&minerDest)) {
+                const Consensus::Params& consensus = chainparams.GetConsensus();
+                const int pqreadyHeight = consensus.vUpgrades[Consensus::UPGRADE_PQREADY].nActivationHeight;
+                if (!consensus.NetworkUpgradeActive(nNextHeight, Consensus::UPGRADE_PQREADY)) {
+                    LogPrintf("Warning: -mineraddress is a post-quantum address, which a coinbase pays from height %d (the PQREADY "
+                              "upgrade); until then this node builds no block template (next block %d)\n", pqreadyHeight, nNextHeight);
+                } else if (pqMiner->scheme == pq::SCHEME_FN_DSA_512 && !IsPQFalconActive(consensus, nNextHeight)) {
+                    LogPrintf("Warning: -mineraddress is an FN-DSA-512 address, and that signature scheme is active from height %d; "
+                              "until then this node builds no block template (next block %d). An SLH-DSA-SHA2-128s address "
+                              "(`getnewaddress pqslh`) is paid now\n",
+                              std::max(consensus.pqFalconHeight, pqreadyHeight), nNextHeight);
+                }
+            }
+        }
 
         // This is leveraging the fact that boost::signals2 executes connected
         // handlers in-order. Further up, the wallet is connected to this signal

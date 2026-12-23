@@ -152,8 +152,8 @@ void EnsurePQRecipientPayable(const CTxDestination& dest)
     if (!pq) return;
     AssertLockHeld(cs_main);
     const int next = chainActive.Height() + 1;
-    if (!Params().GetConsensus().NetworkUpgradeActive(next, Consensus::UPGRADE_VAULT))
-        throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "post-quantum addresses can be paid only once the vault upgrade is active at the next block");
+    if (!Params().GetConsensus().NetworkUpgradeActive(next, Consensus::UPGRADE_PQREADY))
+        throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "post-quantum addresses can be paid only once the PQREADY upgrade is active at the next block");
     if (pq->scheme == pq::SCHEME_FN_DSA_512 && !IsPQFalconActive(Params().GetConsensus(), next))
         throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "an FN-DSA-512 (scheme 2) post-quantum address can be paid only once Falcon is active at the next block");
 }
@@ -165,8 +165,8 @@ void EnsurePQSourceSpendable(const CTxDestination& dest)
     AssertLockHeld(cs_main);
     AssertLockHeld(pwalletMain->cs_wallet);
     const int next = chainActive.Height() + 1;
-    if (!Params().GetConsensus().NetworkUpgradeActive(next, Consensus::UPGRADE_VAULT))
-        throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "post-quantum addresses can be spent from only once the vault upgrade is active at the next block");
+    if (!Params().GetConsensus().NetworkUpgradeActive(next, Consensus::UPGRADE_PQREADY))
+        throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "post-quantum addresses can be spent from only once the PQREADY upgrade is active at the next block");
     if (pq->scheme == pq::SCHEME_FN_DSA_512 && !IsPQFalconActive(Params().GetConsensus(), next))
         throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "an FN-DSA-512 (scheme 2) post-quantum address can be spent from only once Falcon is active at the next block");
     if (!pwalletMain->HavePQKey(*pq))
@@ -201,7 +201,7 @@ UniValue getnewaddress(const UniValue& params, bool fHelp)
             "                     (sqf…/sqs… mainnet, tqf…/tqs… testnet, rqf…/rqs… regtest: f = FN-DSA-512, s = SLH-DSA; 53 characters) from the wallet's HD seed, FN-DSA-512 once\n"
             "                     Falcon is active at the next block, SLH-DSA-SHA2-128s before (the YED holder policy, as\n"
             "                     yed_getnewaddress \"pq\"); \"pqslh\": always SLH-DSA-SHA2-128s (larger spends, hash-based only).\n"
-            "                     Needs the vault upgrade active at the next block and an unlocked wallet.\n"
+            "                     Needs the PQREADY upgrade active at the next block and an unlocked wallet.\n"
             "                     A post-quantum address receives plain YEC; z_sendmany and z_mergetoaddress spend it (fee by\n"
             "                     size, change back to it); z_shieldcoinbase moves its mature coinbase to Sapling; sendtoaddress\n"
             "                     and sendmany never spend it.\n"
@@ -241,8 +241,8 @@ UniValue getnewaddress(const UniValue& params, bool fHelp)
         // A plain-YEC post-quantum address (D-Q-20): the TX_PQPKH key a PQ YED address names, from the PQ key
         // chain (DerivePQSeed). Scheme by the holder policy (quantum spec A-13): Falcon once active, else SLH-DSA.
         const int next = chainActive.Height() + 1;
-        if (!Params().GetConsensus().NetworkUpgradeActive(next, Consensus::UPGRADE_VAULT))
-            throw JSONRPCError(RPC_INVALID_PARAMETER, "post-quantum addresses need the vault upgrade active at the next block");
+        if (!Params().GetConsensus().NetworkUpgradeActive(next, Consensus::UPGRADE_PQREADY))
+            throw JSONRPCError(RPC_INVALID_PARAMETER, "post-quantum addresses need the PQREADY upgrade active at the next block");
         EnsureWalletIsUnlocked();
         const uint8_t scheme = type == "pq" && IsPQFalconActive(Params().GetConsensus(), next) ? pq::SCHEME_FN_DSA_512 : pq::SCHEME_SLH_DSA_SHA2_128S;
         CPQKeyID id;
@@ -4435,11 +4435,15 @@ UniValue z_sendmany(const UniValue& params, bool fHelp)
             "\naddress, while change generated from a shielded address returns to itself."
             "\nA post-quantum from address spends its own coins and its change returns to itself; the fee of"
             "\nsuch a send is priced on its size (the default is raised to it, an explicit fee below it is refused)."
-            "\nWhen sending coinbase UTXOs to a shielded address, change is not allowed."
-            "\nThe entire value of the UTXO(s) must be consumed."
-            "\nThe mature coinbase of a post-quantum from address (a block reward a pool paid to it) is spent only when every"
-            "\nrecipient is shielded and the address's other coins do not cover the send; the amounts must then add up to the"
-            "\nselected coins less the fee, and a send that would leave change is refused with that amount in the message."
+            "\nWhere coinbase must be shielded (the PQREADY coinbase rule, doc/pqready.md), spending coinbase UTXOs permits"
+            "\nonly a shielded recipient and no change: the entire value of the coinbase UTXO(s) must be consumed. That holds"
+            "\nfor a legacy transparent coinbase until the post-quantum-only coinbase height (step 2), from which a legacy"
+            "\naddress's mature coinbase is spent to any recipient, with change; and for a post-quantum coinbase until the"
+            "\npost-quantum coinbase height (step 1), from which it is spent as any other coin."
+            "\nA send from ANY_TADDR never spends coinbase UTXOs, at any height."
+            "\nBefore step 1 the mature coinbase of a post-quantum from address (a block reward a pool paid to it) is spent only"
+            "\nwhen every recipient is shielded and the address's other coins do not cover the send; the amounts must then add"
+            "\nup to the selected coins less the fee, and a send that would leave change is refused with that amount in the message."
             + strprintf("\nBefore Sapling activates, the maximum number of zaddr outputs is %d due to transaction size limits.\n", Z_SENDMANY_MAX_ZADDR_OUTPUTS_BEFORE_SAPLING)
             + HelpRequiringPassphrase() + "\n"
             "\nArguments:\n"

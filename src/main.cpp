@@ -17,6 +17,7 @@
 #include "consensus/funding.h"
 #include "consensus/upgrades.h"
 #include "consensus/validation.h"
+#include "crypto/pq/scheme.h"
 #include "deprecation.h"
 #include "experimental_features.h"
 #include "init.h"
@@ -656,10 +657,10 @@ bool AddOrphanTx(const CTransaction& tx, NodeId peer) EXCLUSIVE_LOCKS_REQUIRED(c
     // it will rebroadcast it later, after the parent transaction(s)
     // have been mined or received.
     // -maxorphantx (default 100) orphans, each of which is at most maxSize bytes big
-    // (99,999 once UPGRADE_VAULT is active, as on 6.20.0, to park SLH-DSA spends: audit
+    // (99,999 once UPGRADE_PQREADY is active, as on 6.20.0, to park SLH-DSA spends: audit
     // 07/F-6), is at most 10 megabytes of orphans. A refused orphan is not added to recentRejects, so
     // it stays re-requestable.
-    const unsigned int maxSize = Params().GetConsensus().NetworkUpgradeActive(chainActive.Height() + 1, Consensus::UPGRADE_VAULT)
+    const unsigned int maxSize = Params().GetConsensus().NetworkUpgradeActive(chainActive.Height() + 1, Consensus::UPGRADE_PQREADY)
         ? MAX_ORPHAN_TX_SIZE_VAULT : MAX_ORPHAN_TX_SIZE;
     unsigned int sz = GetSerializeSize(tx, SER_NETWORK, tx.nVersion);
     if (sz > maxSize)
@@ -786,18 +787,107 @@ bool CheckFinalTx(const CTransaction &tx, int flags)
 
 bool IsPQFalconActive(const Consensus::Params& params, int nHeight)
 {
-    return params.NetworkUpgradeActive(nHeight, Consensus::UPGRADE_VAULT) &&
+    return params.NetworkUpgradeActive(nHeight, Consensus::UPGRADE_PQREADY) &&
            params.pqFalconHeight != Consensus::NetworkUpgrade::NO_ACTIVATION_HEIGHT &&
            nHeight >= params.pqFalconHeight;
 }
 
+bool IsPQBonsaiActive(const Consensus::Params& params, int nHeight)
+{
+    return false;
+}
+
+bool IsPQFeatureBuilt(PQFeature feature)
+{
+    switch (feature) {
+    case PQFeature::SHARED: return false;
+    case PQFeature::MULTISIG: return false;
+    case PQFeature::BONSAI: return false;  // for good: this line does not have it
+    }
+    return false;
+}
+
+std::optional<int> PQFeatureHeight(const Consensus::Params& params, PQFeature feature)
+{
+    const int never = Consensus::NetworkUpgrade::NO_ACTIVATION_HEIGHT;
+    const int pqHeight = params.vUpgrades[Consensus::UPGRADE_PQREADY].nActivationHeight;
+    int own = pqHeight;
+    if (feature == PQFeature::MULTISIG) own = params.pqFalconHeight;
+    if (feature == PQFeature::BONSAI) own = never;
+    if (pqHeight == never || own == never) return std::nullopt;
+    return std::max(pqHeight, own);
+}
+
+bool IsPQFeatureActive(const Consensus::Params& params, PQFeature feature, int nHeight, bool (*built)(PQFeature))
+{
+    if (!built(feature)) return false;
+    switch (feature) {
+    case PQFeature::SHARED: return params.NetworkUpgradeActive(nHeight, Consensus::UPGRADE_PQREADY);
+    case PQFeature::MULTISIG: return IsPQFalconActive(params, nHeight);
+    case PQFeature::BONSAI: return IsPQBonsaiActive(params, nHeight);
+    }
+    return false;
+}
+
+bool IsPQFeatureUsable(const Consensus::Params& params, PQFeature feature, int nNextHeight, bool (*built)(PQFeature))
+{
+    return IsPQFeatureActive(params, feature, nNextHeight, built) && nNextHeight >= params.nPQFeaturesUseHeight;
+}
+
+bool IsPQCoinbaseScript(const CScript& script)
+{
+    // The list of coinbase-eligible shapes. TX_PQPKH: 0x20 <keyHash:32> OP_n OP_CHECKPQSIG, n registered.
+    if (script.size() == 35 && script[0] == 0x20 && script[33] >= OP_1 && script[33] <= OP_16 && script[34] == OP_CHECKPQSIG)
+        return pq::IsKnownScheme((uint8_t)CScript::DecodeOP_N((opcodetype)script[33]));
+    return false;
+}
+
+bool IsPQCoinbaseSchemeInactive(const Consensus::Params& params, int nHeight, const CScript& script)
+{
+    // A coinbase-eligible script whose scheme no spend in a block at nHeight could verify
+    // (GetVaultScriptFlags): scheme 0x01 is admitted from UPGRADE_PQREADY, scheme 0x02 from
+    // pqFalconHeight. A registered scheme with no activation named here counts as inactive.
+    if (!IsPQCoinbaseScript(script)) return false;
+    const uint8_t scheme = (uint8_t)CScript::DecodeOP_N((opcodetype)script[33]);
+    if (scheme == pq::SCHEME_SLH_DSA_SHA2_128S) return !params.NetworkUpgradeActive(nHeight, Consensus::UPGRADE_PQREADY);
+    if (scheme == pq::SCHEME_FN_DSA_512) return !IsPQFalconActive(params, nHeight);
+    return true;
+}
+
+bool IsPQCoinbaseStep1Active(const Consensus::Params& params, int nHeight)
+{
+    return params.NetworkUpgradeActive(nHeight, Consensus::UPGRADE_PQREADY) &&
+           params.nPQCoinbaseHeight != Consensus::NetworkUpgrade::NO_ACTIVATION_HEIGHT &&
+           nHeight >= params.nPQCoinbaseHeight;
+}
+
+bool IsPQCoinbaseStep2Active(const Consensus::Params& params, int nHeight)
+{
+    return params.nPQCoinbaseOnlyHeight != Consensus::NetworkUpgrade::NO_ACTIVATION_HEIGHT &&
+           nHeight >= params.nPQCoinbaseOnlyHeight;
+}
+
+bool IsCoinbaseShieldingWaived(const Consensus::Params& params, int nSpendHeight, const CScript& script)
+{
+    if (IsPQCoinbaseStep2Active(params, nSpendHeight)) return true;
+    return IsPQCoinbaseStep1Active(params, nSpendHeight) && IsPQCoinbaseScript(script);
+}
+
 unsigned int GetVaultScriptFlags(int nHeight, const Consensus::Params& params)
 {
-    if (!params.NetworkUpgradeActive(nHeight, Consensus::UPGRADE_VAULT))
-        return 0;
-    if (IsPQFalconActive(params, nHeight))
-        return SCRIPT_VERIFY_CHECKSEQUENCEVERIFY | SCRIPT_VERIFY_VAULT | SCRIPT_VERIFY_PQ_FALCON;
-    return SCRIPT_VERIFY_CHECKSEQUENCEVERIFY | SCRIPT_VERIFY_VAULT;
+    // UPGRADE_PQREADY: OP_CHECKPQSIG, and scheme 0x02 from pqFalconHeight. UPGRADE_VAULT, which
+    // requires PQREADY at or below its height (init.cpp): CSV and the set opcodes on top. The two
+    // parts are composed independently: were Vault ever active without PQREADY, CSV and the set
+    // opcodes would stay with the other Vault rules and only OP_CHECKPQSIG would be refused.
+    unsigned int flags = 0;
+    if (params.NetworkUpgradeActive(nHeight, Consensus::UPGRADE_PQREADY)) {
+        flags |= SCRIPT_VERIFY_PQ;
+        if (IsPQFalconActive(params, nHeight))
+            flags |= SCRIPT_VERIFY_PQ_FALCON;
+    }
+    if (params.NetworkUpgradeActive(nHeight, Consensus::UPGRADE_VAULT))
+        flags |= SCRIPT_VERIFY_CHECKSEQUENCEVERIFY | SCRIPT_VERIFY_VAULT;
+    return flags;
 }
 
 std::optional<int> CalculateSequenceLocks(const CTransaction& tx, const std::vector<int>& prevHeights)
@@ -1161,6 +1251,40 @@ bool ContextualCheckTransaction(
                     dosLevelPotentiallyRelaxing,
                     error("ContextualCheckTransaction(): coinbase has output descriptions"),
                     REJECT_INVALID, "bad-cb-has-output-description");
+        }
+    }
+
+    // PQREADY coinbase rule, step 2 (PQ-D5, PQ-D11, PQ-D12): from params.nPQCoinbaseOnlyHeight a
+    // coinbase has no shielded output and every output that carries value pays a coinbase-eligible
+    // post-quantum script. An output of value zero (a data output) is not examined. No exception:
+    // the miner's payout and a development-fund output are both bound. (This line has no Orchard.)
+    if (tx.IsCoinBase() && IsPQCoinbaseStep2Active(consensus, nHeight)) {
+        if (tx.vShieldedOutput.size() > 0)
+            return state.DoS(
+                dosLevelConstricting,
+                error("ContextualCheckTransaction(): coinbase has a shielded output at or above the post-quantum coinbase height"),
+                REJECT_INVALID, "bad-cb-pq-only-shielded-output");
+    }
+    // From step 1 (params.nPQCoinbaseHeight) no coinbase output that carries value pays a
+    // coinbase-eligible post-quantum script whose scheme is not active at nHeight: nothing could
+    // spend the coin until the scheme is admitted, and on a network that never admits it, ever.
+    // Checked over every output before the step 2 output test below.
+    if (tx.IsCoinBase() && IsPQCoinbaseStep1Active(consensus, nHeight)) {
+        for (const CTxOut& out : tx.vout) {
+            if (out.nValue != 0 && IsPQCoinbaseSchemeInactive(consensus, nHeight, out.scriptPubKey))
+                return state.DoS(
+                    dosLevelConstricting,
+                    error("ContextualCheckTransaction(): coinbase pays a post-quantum script whose scheme is not active"),
+                    REJECT_INVALID, "bad-cb-pq-scheme-inactive");
+        }
+    }
+    if (tx.IsCoinBase() && IsPQCoinbaseStep2Active(consensus, nHeight)) {
+        for (const CTxOut& out : tx.vout) {
+            if (out.nValue != 0 && !IsPQCoinbaseScript(out.scriptPubKey))
+                return state.DoS(
+                    dosLevelConstricting,
+                    error("ContextualCheckTransaction(): coinbase pays a script that is not post-quantum at or above the post-quantum coinbase height"),
+                    REJECT_INVALID, "bad-cb-pq-only-output-not-pq");
         }
     }
 
@@ -1976,7 +2100,7 @@ bool AcceptToMemoryPool(
         // goes on to the stock checks below, which score every other failure as stock: the error of the
         // first failing input of the whole transaction would not say which input failed (audit 07/F-1 and
         // its review).
-        if (vaultFlags) {
+        if (vaultFlags & SCRIPT_VERIFY_VAULT) {
             if (auto nTemplate = FindVaultTemplateInput(tx, view)) {
                 const CCoins* coins = view.AccessCoins(tx.vin[*nTemplate].prevout.hash);
                 const auto snapshot = vaultSnapshot ? vaultSnapshot : vault::TipSnapshot();
@@ -2673,8 +2797,11 @@ bool CheckTxInputs(const CTransaction& tx, CValidationState& state, const CCoins
 
                 // Ensure that coinbases cannot be spent to transparent outputs
                 // Disabled on regtest
+                // PQREADY coinbase rule: not for a post-quantum coinbase output from step 1, nor
+                // for any coinbase output from step 2 (IsCoinbaseShieldingWaived).
                 if (fCoinbaseEnforcedShieldingEnabled &&
                     consensusParams.fCoinbaseMustBeShielded &&
+                    !IsCoinbaseShieldingWaived(consensusParams, nSpendHeight, coins->vout[prevout.n].scriptPubKey) &&
                     !tx.vout.empty()) {
                     return state.Invalid(
                         error("CheckInputs(): tried to spend coinbase with transparent outputs"),
@@ -6357,6 +6484,40 @@ void static ProcessGetData(CNode* pfrom, const Consensus::Params& consensusParam
     }
 }
 
+int MinPeerProtoVersionAt(int nHeight, const Consensus::Params& params)
+{
+    int nMin = params.vUpgrades[CurrentEpoch(nHeight, params)].nProtocolVersion;
+    if (params.nPQCoinbaseProtocolVersion > 0 && IsPQCoinbaseStep1Active(params, nHeight)) {
+        nMin = std::max(nMin, params.nPQCoinbaseProtocolVersion);
+    }
+    // From one block below, when IsPQFeatureUsable first admits such a transaction to the mempool.
+    if (params.nPQFeaturesUseHeight > 0 && nHeight >= params.nPQFeaturesUseHeight - 1) {
+        nMin = std::max(nMin, params.nPQFeaturesProtocolVersion);
+    }
+    return nMin;
+}
+
+std::optional<std::string> PQFeatureParamsError(const Consensus::Params& params)
+{
+    const int never = Consensus::NetworkUpgrade::NO_ACTIVATION_HEIGHT;
+    const int pqHeight = params.vUpgrades[Consensus::UPGRADE_PQREADY].nActivationHeight;
+    if (params.nPQFeaturesUseHeight != 0 && (pqHeight == never || params.nPQFeaturesUseHeight < pqHeight))
+        return "The first-use height of the post-quantum features requires PQREADY active at or below it";
+    // ZFUTURE is the test epoch no version satisfies.
+    std::vector<int> steps{params.nPQCoinbaseHeight, params.nPQFeaturesUseHeight};
+    for (int i = Consensus::BASE_SPROUT; i < Consensus::UPGRADE_ZFUTURE; i++)
+        steps.push_back(params.vUpgrades[i].nActivationHeight);
+    const int nAdvertised = AdvertisedProtocolVersion(params);
+    for (int h : steps) {
+        if (h == never || CurrentEpoch(h, params) == Consensus::UPGRADE_ZFUTURE) continue;
+        const int nMin = MinPeerProtoVersionAt(h, params);
+        if (nMin > nAdvertised)
+            return strprintf("The minimum peer protocol version at height %d (%d) is above the version this node advertises (%d)",
+                             h, nMin, nAdvertised);
+    }
+    return std::nullopt;
+}
+
 bool static ProcessMessage(const CChainParams& chainparams, CNode* pfrom, string strCommand, CDataStream& vRecv, int64_t nTimeReceived)
 {
     LogPrint("net", "received: %s (%u bytes) peer=%d\n", SanitizeString(strCommand), vRecv.size(), pfrom->id);
@@ -6399,8 +6560,8 @@ bool static ProcessMessage(const CChainParams& chainparams, CNode* pfrom, string
 
         // Reject incoming connections from nodes that don't know about the current epoch
         const Consensus::Params& consensusParams = chainparams.GetConsensus();
-        auto currentEpoch = CurrentEpoch(GetHeight(), consensusParams);
-        if (pfrom->nVersion < consensusParams.vUpgrades[currentEpoch].nProtocolVersion &&
+        const int nMinPeerVersion = MinPeerProtoVersionAt(GetHeight(), consensusParams);
+        if (pfrom->nVersion < nMinPeerVersion &&
             !(
                 chainparams.NetworkIDString() == "regtest" &&
                 !GetBoolArg("-nurejectoldversions", DEFAULT_NU_REJECT_OLD_VERSIONS)
@@ -6408,8 +6569,7 @@ bool static ProcessMessage(const CChainParams& chainparams, CNode* pfrom, string
         ) {
             LogPrintf("peer=%d using obsolete version %i; disconnecting\n", pfrom->id, pfrom->nVersion);
             pfrom->PushMessage("reject", strCommand, REJECT_OBSOLETE,
-                            strprintf("Version must be %d or greater",
-                            consensusParams.vUpgrades[currentEpoch].nProtocolVersion));
+                            strprintf("Version must be %d or greater", nMinPeerVersion));
             pfrom->fDisconnect = true;
             return false;
         }
@@ -6550,8 +6710,7 @@ bool static ProcessMessage(const CChainParams& chainparams, CNode* pfrom, string
     // Disconnect existing peer connection when:
     // 1. The version message has been received
     // 2. Peer version is below the minimum version for the current epoch
-    else if (pfrom->nVersion < chainparams.GetConsensus().vUpgrades[
-        CurrentEpoch(GetHeight(), chainparams.GetConsensus())].nProtocolVersion &&
+    else if (pfrom->nVersion < MinPeerProtoVersionAt(GetHeight(), chainparams.GetConsensus()) &&
         !(
             chainparams.NetworkIDString() == "regtest" &&
             !GetBoolArg("-nurejectoldversions", DEFAULT_NU_REJECT_OLD_VERSIONS)
@@ -6560,8 +6719,7 @@ bool static ProcessMessage(const CChainParams& chainparams, CNode* pfrom, string
         LogPrintf("peer=%d using obsolete version %i; disconnecting\n", pfrom->id, pfrom->nVersion);
         pfrom->PushMessage("reject", strCommand, REJECT_OBSOLETE,
                             strprintf("Version must be %d or greater",
-                            chainparams.GetConsensus().vUpgrades[
-                                CurrentEpoch(GetHeight(), chainparams.GetConsensus())].nProtocolVersion));
+                            MinPeerProtoVersionAt(GetHeight(), chainparams.GetConsensus())));
         pfrom->fDisconnect = true;
         return false;
     }

@@ -23,6 +23,8 @@
 #                          both or neither (unset unless the owner sets them), and R8: the
 #                          shadow-fork split height H_S is set; R9: testnet-yb-fast's YDF mandate
 #                          end is set and is not the provisional 600,000.
+#   every stage, from 6.25.0-beta7 on: R12, testnet-yb-fast's first-use height of the post-quantum
+#                          features (nPQFeaturesUseHeight) is set above 536,224, with their peer version.
 #   final  (6.22.N)        R1-R9: mainnet's height and set, R3-R6, R7 per testnet profile, R8, R9.
 # MIN_PEER_PROTO_VERSION must stay at or below the live floor (R5).
 #
@@ -33,7 +35,8 @@
 #   --other-json FILE    extract JSON of the other node line
 #   --release-version    when set, VER must be a 6.22.x release version (the vault release line;
 #                        ycash-dd pairing tags) or, on ycash-dd only, a 6.23.x one (the pairing
-#                        tag of ycash6's Yugen line, which carries the same Vault rules; ruling 18),
+#                        tag of ycash6's Yugen line, which carries the same Vault rules; ruling 18;
+#                        6.24.x from beta6) or a 6.25.x one (the pairing tag of ycash6's PQREADY line),
 #                        and its suffix names the stage
 #   --stage              the stage, when no version names it (default: final, the strictest)
 #   exit 0 when the parameters may ship; exit 1 when they may not; exit 2 when the extractor
@@ -73,8 +76,9 @@ if [ -n "$relver" ]; then
   case "$found" in
     "6.22 "*) ;;
     "6.23 "*|"6.24 "*) ;;   # ycash-dd only: the pairing tag of ycash6's Yugen line (6.23.x to beta5, 6.24.x from beta6; ruling 18)
+    "6.25 "*) ;;            # ycash-dd only: the pairing tag of ycash6's PQREADY line (upgrade/pqready)
     *)
-      echo "refusing to release: version $relver is not 6.22.x (the vault release line) or 6.23.x/6.24.x (the Yugen line's pairing) ($where)"
+      echo "refusing to release: version $relver is not 6.22.x (the vault release line), 6.23.x/6.24.x (the Yugen line's pairing) or 6.25.x (the PQREADY line's pairing) ($where)"
       exit 1
       ;;
   esac
@@ -135,6 +139,9 @@ for profile, key in (("fast", "testfast_attestor_set_id"), ("slow", "test_attest
         "n/a" if key is None else show(yb.get(key)),
         show(net.get("ydf_mandate_end_height")),
     ))
+fast = mine["test"]["fast"]
+print("testnet-yb-fast: post-quantum features' first use at height %s, peer protocol version %s from the tip below it" % (
+    show(fast.get("pq_features_use_height") or None), show(fast.get("pq_features_protocol_version") or None)))
 print("protocol: PROTOCOL_VERSION %s, UPGRADE_VAULT.nProtocolVersion %s, MIN_PEER_PROTO_VERSION %s" % (
     show(mine["version"].get("PROTOCOL_VERSION")),
     show(main.get("vault_protocol_version")),
@@ -161,6 +168,8 @@ if relver and vp.r9_applies(stage, relver):
 if other_path:
     with open(other_path, encoding="utf-8") as fh:
         theirs = json.load(fh)
+    for line in vp.skipped_lines(mine, theirs):
+        print(line)
     for diff in vp.compare(mine, theirs):
         problems.append("divergent " + diff)
 

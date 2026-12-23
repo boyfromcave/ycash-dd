@@ -17,6 +17,19 @@
 //! below 270200 is disconnected. The live network speaks 270013 (Canopy era).
 static const int PROTOCOL_VERSION = 270200;
 
+//! 270300 = the protocol version of the PQREADY coinbase rule (pqready plan PQ-D26, RC-3). Only a network
+//! that sets Consensus::Params::nPQCoinbaseProtocolVersion (the fast testnet) advertises it and, from its
+//! step 1 height, disconnects peers below it (so a node that cannot follow the rule drops off before a PQ
+//! coinbase spend could split it off); every other network advertises PROTOCOL_VERSION as before.
+//! Serialization still negotiates with PROTOCOL_VERSION: nothing above 270200 changes the wire format.
+static const int PQ_COINBASE_PROTOCOL_VERSION = 270300;
+
+//! 270400 = the protocol version of the beta7 post-quantum features (shared signatures, Falcon multisig,
+//! Bonsai; doc/pqready.md, "The post-quantum features of 6.25.0-beta7"). Only a network that sets
+//! Consensus::Params::nPQFeaturesProtocolVersion (the fast testnet) advertises it and, from the features'
+//! first-use height on, disconnects peers below it. The wire format is unchanged, as above.
+static const int PQ_FEATURES_PROTOCOL_VERSION = 270400;
+
 //! initial proto version, to be increased after version/verack negotiation
 static const int INIT_PROTO_VERSION = 209;
 

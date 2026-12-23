@@ -10,6 +10,7 @@
 #include "crypto/equihash.h"
 
 #include "tinyformat.h"
+#include "version.h"
 #include "util.h"
 #include "utilstrencodings.h"
 
@@ -137,6 +138,11 @@ public:
         consensus.vUpgrades[Consensus::UPGRADE_NU5].nProtocolVersion = 270015;
         consensus.vUpgrades[Consensus::UPGRADE_NU5].nActivationHeight =
             Consensus::NetworkUpgrade::NO_ACTIVATION_HEIGHT;
+        // PQREADY: no height on mainnet. Protocol version as Vault's for now (one release carries
+        // both; a ladder that rises per upgrade is an open decision).
+        consensus.vUpgrades[Consensus::UPGRADE_PQREADY].nProtocolVersion = 270200;
+        consensus.vUpgrades[Consensus::UPGRADE_PQREADY].nActivationHeight =
+            Consensus::NetworkUpgrade::NO_ACTIVATION_HEIGHT;
         // Vault (plan §15.1): no height until the gate-passing release (P8). The protocol
         // version is the Vault-era PROTOCOL_VERSION, taken with rc1 (testnet plan T-8): once Vault is
         // the current epoch it disconnects peers below it; MIN_PEER_PROTO_VERSION is unchanged.
@@ -144,7 +150,7 @@ public:
         consensus.vUpgrades[Consensus::UPGRADE_VAULT].nActivationHeight =
             Consensus::NetworkUpgrade::NO_ACTIVATION_HEIGHT;
         // Falcon (OP_CHECKPQSIG scheme 0x02, FN-DSA-512) from day one (quantum plan D-Q-2, owner
-        // 2026-10-10): height 0, so IsPQFalconActive follows UPGRADE_VAULT exactly and TOK-PQ binds
+        // 2026-10-10): height 0, so IsPQFalconActive follows UPGRADE_PQREADY exactly and TOK-PQ binds
         // from the vault upgrade's first block.
         consensus.pqFalconHeight = 0;
         consensus.vUpgrades[Consensus::UPGRADE_ZFUTURE].nProtocolVersion = 0x7FFFFFFF;
@@ -421,11 +427,13 @@ protected:
         consensus.vUpgrades[Consensus::UPGRADE_NU5].nProtocolVersion = 270014;
         consensus.vUpgrades[Consensus::UPGRADE_NU5].nActivationHeight =
             Consensus::NetworkUpgrade::NO_ACTIVATION_HEIGHT;
+        // PQREADY: its height is per profile, as Vault's; protocol version as Vault's.
+        consensus.vUpgrades[Consensus::UPGRADE_PQREADY].nProtocolVersion = 270200;
         // Vault (plan §15.1): its height and the set maturity are per profile (the subclasses below). The
         // protocol version is the Vault-era PROTOCOL_VERSION on every profile (testnet plan T-8, N4).
         consensus.vUpgrades[Consensus::UPGRADE_VAULT].nProtocolVersion = 270200;
         // Falcon (OP_CHECKPQSIG scheme 0x02, FN-DSA-512) from day one (quantum plan D-Q-2, owner
-        // 2026-10-10): height 0, so IsPQFalconActive follows UPGRADE_VAULT exactly and TOK-PQ binds
+        // 2026-10-10): height 0, so IsPQFalconActive follows UPGRADE_PQREADY exactly and TOK-PQ binds
         // from the vault upgrade's first block.
         consensus.pqFalconHeight = 0;
 
@@ -599,10 +607,27 @@ class CTestNetFastParams : public CTestNetParams {
 public:
     CTestNetFastParams() {
         strTestnetProfile = "fast";
+        // PQREADY at the recorded Vault height: the only value that keeps this chain (a lower one
+        // opens an epoch its blocks were not mined under; Vault requires it at or below). The
+        // epoch at 510,400 stays Vault's, so nothing on this network is ever under PQREADY's ID.
+        consensus.vUpgrades[Consensus::UPGRADE_PQREADY].nActivationHeight = 510400;
         consensus.vUpgrades[Consensus::UPGRADE_VAULT].nActivationHeight = 510400;
         // D-Q-31 exit window, D4 (owner 2026-10-29): 48 blocks, about an hour; mainnet keeps 16,128. The YED
         // module's BOND_MATURITY is the same 48 in the fast column (yellowback/params.cpp TestFastParams).
         consensus.nVaultMinSetMaturity = 48;
+        // The PQREADY coinbase rule on the fast testnet only (PQ-D29, the lead architect 2026-12-13): deployment
+        // 2026-12-15 16:00 UTC at 75 s blocks, step 1 = that height + one day (1,152 blocks), rounded up to a
+        // multiple of 16; step 2 = step 1 + one week (8,064). Both above the tip at the cut (R-13), so every block
+        // already mined stays valid. Mainnet, the other testnet profiles and regtest keep NO_ACTIVATION_HEIGHT.
+        consensus.nPQCoinbaseHeight = 527008;
+        consensus.nPQCoinbaseOnlyHeight = 535072;
+        // RC-3 (PQ-D26, the lead architect 2026-12-13): from step 1 this network disconnects peers below the PQ
+        // coinbase protocol version, which a node of this release advertises here (and only here).
+        consensus.nPQCoinbaseProtocolVersion = PQ_COINBASE_PROTOCOL_VERSION;
+        // The beta7 post-quantum features: advertised at once, asked of peers from nPQFeaturesUseHeight on. That
+        // height is set at the release cut; until then there is no minimum of 270400 and the release guard
+        // (qa/yellowback-release-heights.sh, R12) refuses this tree.
+        consensus.nPQFeaturesProtocolVersion = PQ_FEATURES_PROTOCOL_VERSION;
         nYdfMandateEndHeight = TESTNET_FAST_YDF_MANDATE_END_HEIGHT;
         assert(nYdfMandateEndHeight >= consensus.vUpgrades[Consensus::UPGRADE_YCASH].nActivationHeight);
         pchMessageStart[0] = 0xf7;
@@ -644,6 +669,7 @@ protected:
         SetShadowSplitHeight(TESTNET_SHADOW_SPLIT_HEIGHT);
         // Vault: each profile sets its own height and branch ID; a mainnet activation hash never applies.
         consensus.vUpgrades[Consensus::UPGRADE_VAULT].hashActivationBlock = std::nullopt;
+        consensus.vUpgrades[Consensus::UPGRADE_PQREADY].hashActivationBlock = std::nullopt;   // PQREADY likewise
 
         // The testnet's address prefixes (as CTestNetParams), so copied balances display as testnet.
         keyConstants.base58Prefixes[PUBKEY_ADDRESS]     = {0x1C,0x95};
@@ -717,6 +743,7 @@ public:
     CTestNetSlowParams() {
         strTestnetProfile = "slow";
         consensus.vUpgrades[Consensus::UPGRADE_SHADOW].nBranchId = SLOW_SHADOW_BRANCH_ID;
+        consensus.vUpgrades[Consensus::UPGRADE_PQREADY].nBranchId = SLOW_PQREADY_BRANCH_ID;
         consensus.vUpgrades[Consensus::UPGRADE_VAULT].nBranchId = SLOW_VAULT_BRANCH_ID;
         consensus.vUpgrades[Consensus::UPGRADE_VAULT].nActivationHeight =
             Consensus::NetworkUpgrade::NO_ACTIVATION_HEIGHT;
@@ -811,6 +838,11 @@ public:
             Consensus::NetworkUpgrade::NO_ACTIVATION_HEIGHT;
         consensus.vUpgrades[Consensus::UPGRADE_NU5].nProtocolVersion = 270014;
         consensus.vUpgrades[Consensus::UPGRADE_NU5].nActivationHeight =
+            Consensus::NetworkUpgrade::NO_ACTIVATION_HEIGHT;
+        // PQREADY: set by -nuparams=50515231:<height>, or implied at Vault's height by
+        // -nuparams=6d5b7a31:<height> alone (init.cpp). Protocol version as Vault's.
+        consensus.vUpgrades[Consensus::UPGRADE_PQREADY].nProtocolVersion = 270200;
+        consensus.vUpgrades[Consensus::UPGRADE_PQREADY].nActivationHeight =
             Consensus::NetworkUpgrade::NO_ACTIVATION_HEIGHT;
         // Vault (plan §15.1): set by -nuparams=6d5b7a31:<height>. Protocol version as main (T-8).
         consensus.vUpgrades[Consensus::UPGRADE_VAULT].nProtocolVersion = 270200;
@@ -952,6 +984,16 @@ public:
         consensus.pqFalconHeight = height;
     }
 
+    void SetRegTestPQCoinbaseHeights(int step1Height, int step2Height) {
+        consensus.nPQCoinbaseHeight = step1Height;
+        consensus.nPQCoinbaseOnlyHeight = step2Height;
+    }
+
+    void SetRegTestPQFeatures(int useHeight, int protocolVersion) {
+        consensus.nPQFeaturesUseHeight = useHeight;
+        consensus.nPQFeaturesProtocolVersion = protocolVersion;
+    }
+
     void SetRegTestRequireStandard(bool requireStandard) {
         fRequireStandard = requireStandard;
     }
@@ -1090,6 +1132,16 @@ std::string CChainParams::GetYcashFoundersRewardAddressAtIndex(int i) const {
 void UpdateNetworkUpgradeParameters(Consensus::UpgradeIndex idx, int nActivationHeight)
 {
     regTestParams.UpdateNetworkUpgradeParameters(idx, nActivationHeight);
+}
+
+void UpdateRegtestPQCoinbaseHeights(int step1Height, int step2Height)
+{
+    regTestParams.SetRegTestPQCoinbaseHeights(step1Height, step2Height);
+}
+
+void UpdateRegtestPQFeatures(int useHeight, int protocolVersion)
+{
+    regTestParams.SetRegTestPQFeatures(useHeight, protocolVersion);
 }
 
 // To help debugging, let developers change the equihash parameters for a network upgrade.

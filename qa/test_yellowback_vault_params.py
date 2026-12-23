@@ -4,7 +4,11 @@
 # file COPYING or https://www.opensource.org/licenses/mit-license.php .
 
 import importlib.util
+import json
 import os
+import subprocess
+import sys
+import tempfile
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -37,6 +41,8 @@ def klass(cls, height, extra=""):
     return """class %s : public CChainParams {
 public:
     %s() {
+        consensus.vUpgrades[Consensus::UPGRADE_PQREADY].nActivationHeight =
+            Consensus::NetworkUpgrade::NO_ACTIVATION_HEIGHT;
         consensus.vUpgrades[Consensus::UPGRADE_VAULT].nProtocolVersion = 270013;
         consensus.vUpgrades[Consensus::UPGRADE_VAULT].nActivationHeight =
             %s;
@@ -51,6 +57,7 @@ static %s %s;
 
 UPGRADES_H = """static const uint32_t SLOW_SHADOW_BRANCH_ID = 0x57a24d5d;
 static const uint32_t SLOW_VAULT_BRANCH_ID = 0xe1f1cc08;
+static const uint32_t SLOW_PQREADY_BRANCH_ID = 0xca64035f;
 static const uint32_t LEGACY_SHADOW_BRANCH_ID = 0x35706728;
 """
 UPGRADES_CPP = """const struct NUInfo NetworkUpgradeInfo[Consensus::MAX_NETWORK_UPGRADES] = {
@@ -62,6 +69,10 @@ UPGRADES_CPP = """const struct NUInfo NetworkUpgradeInfo[Consensus::MAX_NETWORK_
         // testnet-yb-slow's
         .nBranchId = SLOW_SHADOW_BRANCH_ID,
         .strName = "Shadow",
+    },
+    {
+        .nBranchId = 0x50515231,
+        .strName = "PQReady",
     },
     {
         .nBranchId = 0x6d5b7a31,
@@ -81,6 +92,7 @@ def testnet(fast="Consensus::NetworkUpgrade::NO_ACTIVATION_HEIGHT", slow="Consen
     base of testnet-yb-slow and testnet-legacy (the shadow-fork plan), and those two."""
     if slow_extra is None:
         slow_extra = ("        consensus.vUpgrades[Consensus::UPGRADE_SHADOW].nBranchId = SLOW_SHADOW_BRANCH_ID;\n"
+                      "        consensus.vUpgrades[Consensus::UPGRADE_PQREADY].nBranchId = SLOW_PQREADY_BRANCH_ID;\n"
                       "        consensus.vUpgrades[Consensus::UPGRADE_VAULT].nBranchId = SLOW_VAULT_BRANCH_ID;\n")
     if legacy_extra is None:
         legacy_extra = "        consensus.vUpgrades[Consensus::UPGRADE_SHADOW].nBranchId = LEGACY_SHADOW_BRANCH_ID;\n"
@@ -94,6 +106,8 @@ protected:
 class CTestNetFastParams : public CTestNetParams {
 public:
     CTestNetFastParams() {
+        consensus.vUpgrades[Consensus::UPGRADE_PQREADY].nActivationHeight =
+            %s;
         consensus.vUpgrades[Consensus::UPGRADE_VAULT].nActivationHeight =
             %s;
 %s    }
@@ -107,7 +121,7 @@ protected:
         consensus.vUpgrades[Consensus::UPGRADE_SHADOW].nActivationHeight = nSplitHeight + 1;
     }
 };
-""" % (split, base_extra, fast, fast_extra, shadow_extra)
+""" % (split, base_extra, fast, fast, fast_extra, shadow_extra)
     for cls, height, extra in (("CTestNetSlowParams", slow, slow_extra), ("CTestNetLegacyParams", legacy, legacy_extra)):
         out += """class %s : public CTestNetShadowParams {
 public:
@@ -120,9 +134,9 @@ public:
     return out
 
 
-def reader(chainparams, att="ab" * 32):
-    files = {"src/chainparams.cpp": chainparams, "src/consensus/params.h": PARAMS_H,
-             "src/version.h": VERSION_H, "src/yellowback/params.cpp": PARAMS_CPP % att,
+def reader(chainparams, att="ab" * 32, params_h=PARAMS_H, version_h=VERSION_H):
+    files = {"src/chainparams.cpp": chainparams, "src/consensus/params.h": params_h,
+             "src/version.h": version_h, "src/yellowback/params.cpp": PARAMS_CPP % att,
              "src/consensus/upgrades.h": UPGRADES_H, "src/consensus/upgrades.cpp": UPGRADES_CPP}
     return files.__getitem__
 
@@ -199,6 +213,145 @@ class VaultParams(unittest.TestCase):
         b = dict(a, version=dict(a["version"], MIN_PEER_PROTO_VERSION=270013))
         self.assertEqual(vp.compare(a, b), [])
 
+    def test_line_optional_no_deposit_height(self):
+        # W is extracted only from a tree whose params.h declares it, and compare skips it when one side has
+        # none (ycash-dd has no Sapling no-deposit); two trees that both carry it still compare it.
+        base = klass("CMainParams", NO) + testnet() + klass("CRegTestParams", NO)
+        without = vp.extract(reader(base))
+        self.assertNotIn("sapling_no_deposit_height", without["main"])
+        self.assertNotIn("sapling_no_deposit_height", without["test"]["fast"])
+        w_h = PARAMS_H + "int nSaplingNoDepositHeight = NetworkUpgrade::NO_ACTIVATION_HEIGHT;\n"
+        fast_w = "        consensus.nSaplingNoDepositHeight = 536224;\n"
+        with_w = vp.extract(reader(klass("CMainParams", NO) + testnet(fast_extra=fast_w) + klass("CRegTestParams", NO),
+                                   params_h=w_h))
+        self.assertEqual(with_w["test"]["fast"]["sapling_no_deposit_height"], 536224)
+        self.assertEqual(with_w["main"]["sapling_no_deposit_height"], "NO_ACTIVATION_HEIGHT")
+        self.assertEqual(vp.compare(with_w, without), [])
+        self.assertEqual(vp.compare(without, with_w), [])
+        # Left out, and said so: never silently.
+        self.assertEqual(vp.skipped_lines(with_w, without), ["skipped: only one line has sapling_no_deposit_height"])
+        self.assertEqual(vp.skipped_lines(without, with_w), vp.skipped_lines(with_w, without))
+        # A tree that has the key on some network has it on all: one network without it is a difference.
+        partial = json.loads(json.dumps(with_w))
+        del partial["main"]["sapling_no_deposit_height"]
+        self.assertEqual(vp.compare(with_w, partial), ["main.sapling_no_deposit_height: 'NO_ACTIVATION_HEIGHT' != None"])
+        unset = vp.extract(reader(base, params_h=w_h))
+        self.assertEqual(vp.skipped_lines(with_w, unset), [])
+        self.assertEqual(vp.compare(with_w, unset),
+                         ["test.fast.sapling_no_deposit_height: 536224 != 'NO_ACTIVATION_HEIGHT'"])
+        # The skip is W's alone: a coinbase step height still differs when one side sets it.
+        step = "        consensus.nPQCoinbaseHeight = 527008;\n"
+        stepped = vp.extract(reader(klass("CMainParams", NO) + testnet(fast_extra=step) + klass("CRegTestParams", NO)))
+        self.assertEqual(vp.compare(stepped, without),
+                         ["test.fast.pq_coinbase_step1_height: 527008 != 'NO_ACTIVATION_HEIGHT'"])
+
+    def test_pq_features_keys(self):
+        # The first-use height and its peer version are read on every line (0 without the field), Bonsai's
+        # height only from a tree that declares it (ycash-dd does not).
+        base = klass("CMainParams", NO) + testnet() + klass("CRegTestParams", NO)
+        without = vp.extract(reader(base))
+        for net in (without["main"], without["test"]["fast"]):
+            self.assertEqual((net["pq_features_use_height"], net["pq_features_protocol_version"]), (0, 0))
+            self.assertNotIn("pq_bonsai_height", net)
+        fields = PARAMS_H + ("int pqBonsaiHeight = NetworkUpgrade::NO_ACTIVATION_HEIGHT;\n"
+                             "int nPQFeaturesUseHeight = 0;\nint nPQFeaturesProtocolVersion = 0;\n")
+        fast = ("        consensus.pqBonsaiHeight = 510400;\n        consensus.nPQFeaturesUseHeight = 540000;\n"
+                "        consensus.nPQFeaturesProtocolVersion = 270400;\n")
+        tree = klass("CMainParams", NO) + testnet(fast_extra=fast) + klass("CRegTestParams", NO)
+        with_all = vp.extract(reader(tree, params_h=fields))
+        got = with_all["test"]["fast"]
+        self.assertEqual((got["pq_bonsai_height"], got["pq_features_use_height"], got["pq_features_protocol_version"]),
+                         (510400, 540000, 270400))
+        self.assertEqual(with_all["main"]["pq_bonsai_height"], "NO_ACTIVATION_HEIGHT")
+        # Bonsai is skipped, by name, against a line without it; the other two never are.
+        self.assertEqual(vp.skipped_lines(with_all, without), ["skipped: only one line has pq_bonsai_height"])
+        self.assertEqual(vp.compare(with_all, without),
+                         ["test.fast.pq_features_protocol_version: 270400 != 0",
+                          "test.fast.pq_features_use_height: 540000 != 0"])
+        unset = vp.extract(reader(base, params_h=fields))
+        self.assertIn("test.fast.pq_bonsai_height: 510400 != 'NO_ACTIVATION_HEIGHT'", vp.compare(with_all, unset))
+
+    def test_missing_field_is_a_parse_failure(self):
+        # A params.h that lost (or renamed) a field its line must have never reads as "not set" or "not on this line".
+        base = klass("CMainParams", NO) + testnet() + klass("CRegTestParams", NO)
+
+        def params_h(fields, marker=""):
+            return PARAMS_H + marker + "".join("int %s = 0;\n" % f for f in fields)
+
+        yugen = "enum UpgradeIndex : uint32_t {\n    UPGRADE_YUGEN,\n};\n"
+        vp.extract(reader(base, params_h=params_h(vp.YCASH6_FIELDS, yugen)))
+        self.assertIn("nSaplingNoDepositHeight", vp.YCASH6_FIELDS)
+        for field in vp.YCASH6_FIELDS:
+            rest = [f for f in vp.YCASH6_FIELDS if f != field]
+            with self.assertRaisesRegex(vp.ParseError, "a tree with UPGRADE_YUGEN must declare %s$" % field):
+                vp.extract(reader(base, params_h=params_h(rest, yugen)))
+            vp.extract(reader(base, params_h=params_h(rest)))
+        # The marker in a comment is no marker.
+        vp.extract(reader(base, params_h=PARAMS_H + "// UPGRADE_YUGEN is ycash6's\n"))
+        # The other line: the two common fields, once version.h has their version.
+        version_h = VERSION_H + "static const int PQ_FEATURES_PROTOCOL_VERSION = 270400;\n"
+        vp.extract(reader(base, params_h=params_h(vp.PQ_FEATURES_FIELDS), version_h=version_h))
+        for field in vp.PQ_FEATURES_FIELDS:
+            rest = [f for f in vp.PQ_FEATURES_FIELDS if f != field]
+            with self.assertRaisesRegex(vp.ParseError, "must declare %s$" % field):
+                vp.extract(reader(base, params_h=params_h(rest), version_h=version_h))
+
+    def test_command_line_names_skipped_keys_and_fails_on_a_missing_field(self):
+        tool = os.path.join(HERE, "yellowback-vault-params.py")
+        base = klass("CMainParams", NO) + testnet() + klass("CRegTestParams", NO)
+        optional = PARAMS_H + "".join("int %s = NetworkUpgrade::NO_ACTIVATION_HEIGHT;\n" % f for f in vp.LINE_OPTIONAL.values())
+        docs = [vp.extract(reader(base, params_h=optional)), vp.extract(reader(base))]
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = [os.path.join(tmp, n) for n in ("a.json", "b.json")]
+            for path, doc in zip(paths, docs):
+                with open(path, "w", encoding="utf-8") as fh:
+                    json.dump(doc, fh)
+            for pair, want in ((paths, ["skipped: only one line has pq_bonsai_height",
+                                        "skipped: only one line has sapling_no_deposit_height",
+                                        "Vault chain parameters identical on both lines, apart from the 2 skipped above"]),
+                               ((paths[0], paths[0]), ["Vault chain parameters identical on both lines"])):
+                got = subprocess.run([sys.executable, tool, "compare", *pair], capture_output=True, text=True)
+                self.assertEqual((got.returncode, got.stdout.splitlines()), (0, want), got.stderr)
+            read = reader(base, params_h=PARAMS_H + "enum UpgradeIndex : uint32_t {\n    UPGRADE_YUGEN,\n};\n")
+            for path in vp.FILES:
+                full = os.path.join(tmp, path)
+                os.makedirs(os.path.dirname(full), exist_ok=True)
+                with open(full, "w", encoding="utf-8") as fh:
+                    fh.write(read(path))
+            got = subprocess.run([sys.executable, tool, "extract", "--root", tmp], capture_output=True, text=True)
+            self.assertEqual((got.returncode, got.stdout), (2, ""))
+            self.assertIn("must declare nPQCoinbaseHeight, nPQCoinbaseOnlyHeight", got.stderr)
+
+    def test_release_rule_r12_pq_features(self):
+        def problems(use, version=270400):
+            return vp.pq_features_problems({"fast": {"pq_features_use_height": use, "pq_features_protocol_version": version}})
+
+        for use in (0, None, "NO_ACTIVATION_HEIGHT", 510400, 536224):
+            self.assertEqual(len(problems(use)), 1, use)
+        self.assertEqual(problems(536225), [])
+        self.assertEqual(problems(540000), [])
+        # The peer version is exactly 270400: not unset, not the coinbase rule's (which would keep beta6 peers), not more.
+        for version in (0, None, 270300, 270399, 270401, 999999):
+            self.assertEqual(problems(540000, version),
+                             ["R12: testnet-yb-fast's peer protocol version of the post-quantum features "
+                              "(nPQFeaturesProtocolVersion) must be 270400 (got %r)" % version])
+        # No other public network names any of the three.
+        good = {"pq_features_use_height": 540000, "pq_features_protocol_version": 270400, "pq_bonsai_height": 510400}
+        clean = {"pq_features_use_height": 0, "pq_features_protocol_version": 0, "pq_bonsai_height": "NO_ACTIVATION_HEIGHT"}
+        self.assertEqual(vp.pq_features_problems({"fast": good, "slow": clean, "legacy": clean}, clean), [])
+        for key, value in good.items():
+            bad = dict(clean, **{key: value})
+            for test, main, name in (({"fast": good}, bad, "mainnet"), ({"fast": good, "slow": bad}, clean, "testnet-yb-slow"),
+                                     ({"fast": good, "legacy": bad}, clean, "testnet-legacy")):
+                self.assertEqual(vp.pq_features_problems(test, main), ["R12: %s must not name %s (got %r)" % (name, key, value)])
+        for version, bound in (("6.25.0-beta6", False), ("6.25.0-beta7", True), ("6.25.0-beta10", True), ("6.25.0-rc1", True),
+                               ("6.25.0", True), ("6.25.0-1", True), ("6.25.1-beta1", True), ("6.24.9", False),
+                               ("6.22.0-rc3", False), ("6.26.0-beta1", True)):
+            self.assertEqual(vp.r12_applies(None, version, {}), bound, version)
+        # No version: bound when the tree carries the features' protocol version.
+        self.assertFalse(vp.r12_applies("final", None, {"fast": {}}))
+        self.assertTrue(vp.r12_applies("beta", None, {"fast": {"pq_features_protocol_version": 270400}}))
+
     def test_real_tree(self):
         root = os.path.join(HERE, "..")
 
@@ -225,12 +378,38 @@ class VaultParams(unittest.TestCase):
         self.assertEqual(r["main"]["pq_falcon_height"], 0)
         self.assertEqual(r["regtest"]["vault_min_set_maturity"], 2)
         self.assertEqual(r["main"]["vault_min_set_maturity"], 16128)
+        # pqready plan RC-3: the fast testnet asks peers for the PQ coinbase protocol version from step 1; no other
+        # network has a peer minimum of its own.
+        self.assertEqual(r["test"]["fast"]["pq_peer_min_protocol_version_height"],
+                         r["test"]["fast"]["pq_coinbase_step1_height"])
+        self.assertGreater(r["test"]["fast"]["pq_peer_min_protocol_version"], r["version"]["PROTOCOL_VERSION"])
+        for net in (r["main"], r["regtest"], r["test"]["slow"], r["test"]["legacy"]):
+            self.assertEqual(net["pq_peer_min_protocol_version"], 0)
+            self.assertEqual(net["pq_peer_min_protocol_version_height"], "NO_ACTIVATION_HEIGHT")
+        # The post-quantum features (doc/pqready.md): a peer version, and later a first-use height, on the fast
+        # testnet alone; the height is unset until the release cut (R12) or above the bound. Bonsai's height:
+        # a line that has it names none outside the fast testnet, where it is PQREADY's or not set yet.
+        self.assertEqual(r["test"]["fast"]["pq_features_protocol_version"], 270400)
+        use = r["test"]["fast"]["pq_features_use_height"]
+        self.assertTrue(use == 0 or use > vp.PQ_FEATURES_USE_HEIGHT_ABOVE, use)
+        self.assertEqual("pq_bonsai_height" in r["main"], "pqBonsaiHeight" in read("src/consensus/params.h"))
+        self.assertIn(r["test"]["fast"].get("pq_bonsai_height", "NO_ACTIVATION_HEIGHT"), ("NO_ACTIVATION_HEIGHT", 510400))
+        for net in (r["main"], r["regtest"], r["test"]["slow"], r["test"]["legacy"]):
+            self.assertEqual((net["pq_features_use_height"], net["pq_features_protocol_version"]), (0, 0))
+            self.assertEqual(net.get("pq_bonsai_height", "NO_ACTIVATION_HEIGHT"), "NO_ACTIVATION_HEIGHT")
         # The shadow-fork plan: each network's own branch IDs; mainnet's, fast's and regtest's are global.
         for net in (r["main"], r["regtest"], r["test"]["fast"], r["test"]["legacy"]):
             self.assertEqual(net["vault_branch_id"], "6d5b7a31")
         self.assertEqual(r["test"]["slow"]["vault_branch_id"], "e1f1cc08")
         self.assertEqual(r["test"]["slow"]["shadow_branch_id"], "57a24d5d")
         self.assertEqual(r["test"]["legacy"]["shadow_branch_id"], "35706728")
+        # PQREADY (doc/pqready.md): a height only where Vault has one (fast, the same height), its own IDs.
+        for net in (r["main"], r["regtest"], r["test"]["slow"], r["test"]["legacy"]):
+            self.assertEqual(net["pqready_activation_height"], "NO_ACTIVATION_HEIGHT")
+        self.assertEqual(r["test"]["fast"]["pqready_activation_height"], r["test"]["fast"]["vault_activation_height"])
+        for net in (r["main"], r["regtest"], r["test"]["fast"], r["test"]["legacy"]):
+            self.assertEqual(net["pqready_branch_id"], "50515231")
+        self.assertEqual(r["test"]["slow"]["pqready_branch_id"], "ca64035f")
         self.assertEqual(r["test"]["slow"]["shadow_split_height"], r["test"]["legacy"]["shadow_split_height"])
         self.assertNotIn("shadow_split_height", r["test"]["fast"])
         self.assertNotIn("shadow_split_height", r["main"])
@@ -241,6 +420,25 @@ class VaultParams(unittest.TestCase):
             self.assertEqual(r["test"][p]["ydf_mandate_end_height"], 2275000)
         fast_ydf = r["test"]["fast"]["ydf_mandate_end_height"]
         self.assertTrue(r["test"]["fast"]["vault_activation_height"] < fast_ydf < 900000)
+        # PQ-D29: the coinbase step heights are compiled for the fast testnet only, on both lines.
+        fast = r["test"]["fast"]
+        others = (r["main"], r["regtest"], r["test"]["slow"], r["test"]["legacy"])
+        self.assertEqual((fast["pq_coinbase_step1_height"], fast["pq_coinbase_step2_height"]), (527008, 535072))
+        for net in others:
+            for key in ("pq_coinbase_step1_height", "pq_coinbase_step2_height"):
+                self.assertEqual(net[key], "NO_ACTIVATION_HEIGHT", key)
+        # The Sapling no-deposit height W (LINE_OPTIONAL): fast only on a line that carries the rule
+        # (ycash6), no key on any network of a line that does not (ycash-dd).
+        with open(os.path.join(HERE, "..", "src", "consensus", "params.h"), encoding="utf-8") as f:
+            has_w = "nSaplingNoDepositHeight" in f.read()
+        for net in (fast,) + others:
+            self.assertEqual("sapling_no_deposit_height" in net, has_w)
+        if has_w:
+            # A line that carries W (ycash6) sets it on the fast testnet, 536224; a line without the field
+            # (ycash-dd) has has_w false and skips this.
+            self.assertEqual(fast["sapling_no_deposit_height"], 536224)
+            for net in others:
+                self.assertEqual(net["sapling_no_deposit_height"], "NO_ACTIVATION_HEIGHT")
 
     def test_shadow_profiles_read_mainnet_then_their_own(self):
         # slow and legacy are CMainParams, then CTestNetShadowParams, then their own body; a later body overrides.
@@ -319,6 +517,50 @@ class VaultParams(unittest.TestCase):
         self.assertTrue(any(p.startswith("R7: testnet-legacy") for p in vp.release_problems(doc)))
         doc["test"]["legacy"]["vault_activation_height"] = "NO_ACTIVATION_HEIGHT"
         self.assertEqual(vp.release_problems(doc), [])
+
+    def test_release_rule_r11_pqready_order(self):
+        # R11 (doc/pqready.md): a Vault height needs a PQREADY height at or below it, on every network and at
+        # every stage. The node refuses the same schedules at start-up; regtest cannot reach the first one.
+        def doc(main_vault, main_pq, fast_vault="NO_ACTIVATION_HEIGHT", fast_pq="NO_ACTIVATION_HEIGHT"):
+            return {"main": {"vault_activation_height": main_vault, "pqready_activation_height": main_pq},
+                    "test": {"fast": {"vault_activation_height": fast_vault, "pqready_activation_height": fast_pq},
+                             "slow": {"vault_activation_height": "NO_ACTIVATION_HEIGHT",
+                                      "pqready_activation_height": "NO_ACTIVATION_HEIGHT"},
+                             "legacy": {"vault_activation_height": "NO_ACTIVATION_HEIGHT",
+                                        "pqready_activation_height": "NO_ACTIVATION_HEIGHT"}}}
+        NONE = "NO_ACTIVATION_HEIGHT"
+
+        def r11(d):
+            return vp.pqready_order_problems(d["main"], d["test"])
+        self.assertEqual(r11(doc(NONE, NONE)), [])
+        self.assertEqual(r11(doc(NONE, 100)), [])             # PQREADY alone is a schedule
+        self.assertEqual(r11(doc(3300000, 3300000)), [])      # the same height is a schedule
+        self.assertEqual(r11(doc(3300000, 3200000)), [])
+        self.assertEqual(r11(doc(3300000, NONE)),
+                         ["R11: mainnet names an UPGRADE_VAULT height (3300000) and no UPGRADE_PQREADY height"])
+        self.assertEqual(r11(doc(3300000, 3300001)),
+                         ["R11: mainnet activates UPGRADE_PQREADY (3300001) above UPGRADE_VAULT (3300000)"])
+        self.assertEqual(r11(doc(NONE, NONE, 510400, 510400)), [])
+        self.assertEqual(r11(doc(NONE, NONE, 510400, NONE)),
+                         ["R11: testnet-yb-fast names an UPGRADE_VAULT height (510400) and no UPGRADE_PQREADY height"])
+        # A document from before the slot (no PQREADY height at all) has no such rule.
+        old = doc(3300000, NONE)
+        del old["main"]["pqready_activation_height"]
+        self.assertEqual(r11(old), [])
+        # It is part of the release rules at every stage, the beta's invariants included.
+        for stage in vp.STAGES:
+            self.assertTrue(any(p.startswith("R11:") for p in vp.release_problems(doc(3300000, NONE), stage)), stage)
+            self.assertFalse(any(p.startswith("R11:") for p in vp.release_problems(doc(3300000, 3300000), stage)), stage)
+        # From source: mainnet with a Vault height and the PQREADY line left at no height.
+        r = vp.extract(reader(klass("CMainParams", "3300000") + testnet() + klass("CRegTestParams", NO)))
+        self.assertEqual(r["main"]["pqready_activation_height"], "NO_ACTIVATION_HEIGHT")
+        self.assertTrue(any(p.startswith("R11: mainnet") for p in vp.release_problems(r, "beta")))
+        # The tree itself passes.
+        def read(p):
+            with open(os.path.join(HERE, "..", p), encoding="utf-8") as f:
+                return f.read()
+        real = vp.extract(read)
+        self.assertEqual(vp.pqready_order_problems(real["main"], real["test"]), [])
 
     def test_release_rule_r8_shadow_fork(self):
         att = "ab" * 32

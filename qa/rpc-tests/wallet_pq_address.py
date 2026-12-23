@@ -129,7 +129,7 @@ class WalletPQAddressTest(BitcoinTestFramework):
 
         print('before the vault upgrade: no PQ address')
         assert n0.getblockcount() + 1 < ACTIVATION
-        assert_raises_rpc('vault upgrade', n0.getnewaddress, '', 'pq')
+        assert_raises_rpc('PQREADY upgrade', n0.getnewaddress, '', 'pq')
         self.mine(ACTIVATION - n0.getblockcount())
 
         print('getnewaddress "" "pq": an rq… address of the PQ key chain, in the address book')
@@ -353,10 +353,12 @@ class WalletPQAddressTest(BitcoinTestFramework):
         self.mine(1)
         export1 = n1.z_exportwallet('n1export')   # another seed, for the B-2 refusal
 
-        print('-mineraddress=rq… is refused at init')
+        # A post-quantum -mineraddress is taken on a network with PQREADY (the PQREADY coinbase rule,
+        # doc/pqready.md); one of another wallet needs -minetolocalwallet=0, as any -mineraddress does.
+        print('-mineraddress=rq… of another wallet is refused at init without -minetolocalwallet=0')
         stop_node(self.nodes[1], 1)
         assert_start_raises_init_error(1, self.options.tmpdir, self.node_args(1) + ['-mineraddress=%s' % a],
-                                       'P2SH and post-quantum addresses are not supported')
+                                       '-mineraddress is not in the local wallet')
 
         print('-hdseedfile: refused for an existing wallet with another seed')
         assert_start_raises_init_error(1, self.options.tmpdir, self.node_args(1) + ['-hdseedfile=%s' % export],
