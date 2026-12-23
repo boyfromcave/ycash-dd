@@ -459,6 +459,8 @@ void CWallet::SeedPQIssued(uint8_t scheme)
             continue;
         if (key.Index() + 1 > next) next = key.Index() + 1;
     }
+    if (IsLocked())
+        return;   // locked during the loop: the next unlock writes the record
     SetPQIssued(scheme, next);
 }
 
@@ -6090,9 +6092,11 @@ bool CWallet::CreateTransaction(const vector<CRecipient>& vecSend, CWalletTx& wt
 
                             // Reserve a new key pair from key pool
                             CPubKey vchPubKey;
-                            bool ret;
-                            ret = reservekey.GetReservedKey(vchPubKey);
-                            assert(ret); // should never fail, as we just unlocked
+                            if (!reservekey.GetReservedKey(vchPubKey)) {
+                                // The key pool is empty and the wallet is locked.
+                                strFailReason = _("Keypool ran out, please call keypoolrefill first");
+                                return false;
+                            }
 
                             scriptChange = GetScriptForDestination(vchPubKey.GetID());
                         }

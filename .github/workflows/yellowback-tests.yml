@@ -116,7 +116,7 @@ env:
   YELLOWBACK_PQREADY_ONLY: vault_pq_reorg.py --pqready-only
   # The functional scripts the nightly job runs by name, each in its own step (they need the Rust
   # attest agent, the devnet, or a ycash-legacy build). The audit counts them as run by CI.
-  NIGHTLY_SCRIPTS: yellowback_attest_agent yellowback_cancel_agent yellowback_devnet_roles yellowback_devnet_upgrade yellowback_stockparity vault_prune_floor
+  NIGHTLY_SCRIPTS: yellowback_attest_agent yellowback_cancel_agent yellowback_devnet_roles yellowback_devnet_upgrade yellowback_stockparity vault_prune_floor wallet_lock_during_send
   # The subset the sanitizers job runs under ASan/UBSan.
   SANITIZER_SCRIPTS: yellowback_index vault_upgrade
   # Audit 07/F-11: the files whose change runs the PR legs lockorder-pr and sanitizers-pr (an extended
@@ -1248,7 +1248,7 @@ jobs:
           mkdir -p "$TMPDIR"
           test -x "$YELLOWBACK_ATTEST_BIN" || { echo "the agent binary was not built; the script would SKIP"; exit 1; }
           qa/pull-tester/rpc-tests.py --fail-on-skip -j1 --nozmq --nocleanup yellowback_devnet_upgrade
-      - name: The vault prune floor (extended)
+      - name: The vault prune floor and the wallet locked during sends (extended)
         # -prune=550 past the vault activation height (workspace docs/plans/kogany/research/pruning-assessment.md
         # PR-2): the files below H_V - 288 deleted, every block from there kept, the vault and YED replays and
         # -reindex-yellowback with only those blocks on disk, the start-up data check refusing a removed file.
@@ -1258,7 +1258,7 @@ jobs:
           TMPDIR: ${{ runner.temp }}/yellowback-tests
         run: |
           mkdir -p "$TMPDIR"
-          qa/pull-tester/rpc-tests.py --fail-on-skip -j1 --nozmq --nocleanup vault_prune_floor
+          qa/pull-tester/rpc-tests.py --fail-on-skip -j1 --nozmq --nocleanup vault_prune_floor wallet_lock_during_send
       - name: lightwalletd against the devnet (lightwalletd plan §6.3, Phase L2)
         # The light-client server's regtest suite: this fork's ycashd under a five-node devnet, the
         # lightwalletd fork (LWD_COMMIT) and the lightwalletd-legacy baseline both served from node 0, then
