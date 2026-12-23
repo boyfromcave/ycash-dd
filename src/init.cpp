@@ -511,6 +511,9 @@ std::string HelpMessage(HelpMessageMode mode)
 
 #ifdef ENABLE_WALLET
     strUsage += CWallet::GetWalletHelpString(showDebug);
+    // Options of features this build may not have yet: shown from the build that has them.
+    if (IsPQFeatureBuilt(PQFeature::SHARED))
+        strUsage += HelpMessageOpt("-pqsharesigs", strprintf(_("Sign coins of one post-quantum address in a transaction with one shared signature (default: %u)"), DEFAULT_PQ_SHARE_SIGS));
 #endif
 
 #if ENABLE_ZMQ
@@ -546,6 +549,8 @@ std::string HelpMessage(HelpMessageMode mode)
         strUsage += HelpMessageOpt("-pqcoinbaseheight=<h>", "Step 1 of the post-quantum coinbase rule: from height <h> a coinbase output paying a post-quantum address is spent without being shielded first (regtest-only) (default: the PQREADY upgrade's height)");
         strUsage += HelpMessageOpt("-pqcoinbaseonlyheight=<h>", "Step 2 of the post-quantum coinbase rule: from height <h> a coinbase pays post-quantum addresses only, and no coinbase must be shielded before it is spent; above -pqcoinbaseheight (regtest-only) (default: never)");
         strUsage += HelpMessageOpt("-eqparams=hexBranchId:N:K", "Use given equihash parameters for specified network upgrade");
+        strUsage += HelpMessageOpt("-pqfeaturesuseheight=<h>", "First-use height of shared post-quantum signatures and Falcon multisig (policy, doc/pqready.md); 0 or at or above the PQREADY upgrade's height (regtest-only) (default: 0, none)");
+        strUsage += HelpMessageOpt("-pqfeaturesprotocolversion=<v>", "The protocol version this node advertises, if above its own, and asks of its peers from tip -pqfeaturesuseheight minus 1 (regtest-only) (default: 0, none)");
         strUsage += HelpMessageOpt("-nurejectoldversions", strprintf("Reject peers that don't know about the current epoch (regtest-only) (default: %u)", DEFAULT_NU_REJECT_OLD_VERSIONS));
         strUsage += HelpMessageOpt(
                 "-fundingstream=streamId:startHeight:endHeight:comma_delimited_addresses",
@@ -1525,6 +1530,35 @@ bool AppInit2(boost::thread_group& threadGroup, CScheduler& scheduler)
             }
         }
 #endif
+    }
+
+    // The post-quantum features of 6.25.0-beta7 (doc/pqready.md): the regtest options, after -nuparams, then the
+    // order of the heights on every network.
+    {
+        const bool fRegtest = chainparams.NetworkIDString() == "regtest";
+        if (!fRegtest) {
+            for (const char* opt : {"-pqfeaturesuseheight", "-pqfeaturesprotocolversion"}) {
+                if (mapArgs.count(opt)) return InitError(strprintf("%s may only be used on regtest.", opt));
+            }
+        } else {
+            int32_t useHeight = 0;
+            int32_t version = 0;
+            if (mapArgs.count("-pqfeaturesuseheight") &&
+                (!ParseInt32(mapArgs["-pqfeaturesuseheight"], &useHeight) || useHeight < 0)) {
+                return InitError("-pqfeaturesuseheight must be a block height (>= 0).");
+            }
+            if (mapArgs.count("-pqfeaturesprotocolversion") &&
+                (!ParseInt32(mapArgs["-pqfeaturesprotocolversion"], &version) || version < 0)) {
+                return InitError("-pqfeaturesprotocolversion must be a protocol version (>= 0).");
+            }
+            UpdateRegtestPQFeatures(useHeight, version);
+        }
+        const Consensus::Params& consensus = chainparams.GetConsensus();
+        if (const auto err = PQFeatureParamsError(consensus)) return InitError(err.value());
+        if (consensus.nPQFeaturesUseHeight != 0) {
+            LogPrintf("Post-quantum features: first use at height %d, peer protocol version %d from tip %d\n",
+                      consensus.nPQFeaturesUseHeight, consensus.nPQFeaturesProtocolVersion, consensus.nPQFeaturesUseHeight - 1);
+        }
     }
 
     // Yellowback (upgrade plan U-21, U-22): the YED module is consensus wherever UPGRADE_VAULT has a height

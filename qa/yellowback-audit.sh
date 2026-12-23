@@ -97,6 +97,9 @@ if [ "$beta3" = 1 ] && grep -Eq 'rpcversion (1[1-9]|[2-9][0-9])$' <<< "$(head -1
 # docs/plans/pqready/rpc-contract-delta.md section 4.17). 12 and 13 are the Yugen line's steps, which this line never takes.
 pqready=0
 if [ "$beta4" = 1 ] && grep -Eq 'rpcversion (1[4-9]|[2-9][0-9])$' <<< "$(head -1 doc/yellowback-rpc.md)"; then pqready=1; fi
+# rpcversion 15: the post-quantum features of 6.25.0-beta7. The generator has no line for it yet (leg_contract_generator).
+features=0
+if [ "$pqready" = 1 ] && grep -Eq 'rpcversion (1[5-9]|[2-9][0-9])$' <<< "$(head -1 doc/yellowback-rpc.md)"; then features=1; fi
 for r in "$LEGACY" "$BASELINE"; do
   git rev-parse --verify -q "$r^{commit}" >/dev/null || {
     echo "missing ref $r: git fetch --no-tags origin +refs/heads/ycash-legacy:refs/heads/ycash-legacy +refs/tags/yellowback-v3-baseline:refs/tags/yellowback-v3-baseline" >&2
@@ -482,6 +485,7 @@ leg_contract() {
   if [ "$beta3" = 1 ]; then want=10; fi                    # 10 the beta3 additions to stock calls (B3-D5)
   if [ "$beta4" = 1 ]; then want=11; fi                    # 11 tag v2: post-quantum fee payees (beta4 P1, D-8/D-10)
   if [ "$pqready" = 1 ]; then want=14; fi                  # 14 the PQREADY coinbase rule (doc/pqready.md; no 12/13: no Yugen here)
+  if [ "$features" = 1 ]; then want=15; fi                 # 15 the post-quantum features of 6.25.0-beta7 (doc/yellowback-rpc.md)
   grep -q "rpcversion $want" doc/yellowback-rpc.md || { echo "doc/yellowback-rpc.md does not state rpcversion $want"; return 1; }
   if [ "$mode" = upgrade ]; then
     # yed_getinfo carries the upgrade object and none of the retired enforcement fields.
@@ -527,7 +531,7 @@ PY
 leg_contract_generator() {
   # The committed contract and spec copy are exactly what the workspace generator writes for the
   # upgrade line (scripts/extract_spec.py --check-upgrade, EXTRACT_SPEC_LINE from the doc's title).
-  local ws="${YB_WORKSPACE:-}" outp
+  local ws="${YB_WORKSPACE:-}" outp node=$PWD copy=
   if [ -z "$ws" ] && [ -f ../../scripts/extract_spec.py ]; then ws=../..; fi
   if [ -z "$ws" ] || [ ! -f "$ws/scripts/extract_spec.py" ]; then
     echo "NOT CHECKED: no workspace checkout (set YB_WORKSPACE)"; in_ci && return 1; return 0
@@ -540,8 +544,33 @@ leg_contract_generator() {
   if [ "$beta3" = 1 ]; then line=beta3; check=--check-beta3; fi       # the beta3 line's generator (B3-D5)
   if [ "$beta4" = 1 ]; then line=beta4; check=--check-beta4; fi       # the beta4 line's generator (tag v2)
   if [ "$pqready" = 1 ]; then line=pqready; check=--check-pqready; fi # the pqready line's generator (PQREADY coinbase rule)
-  outp=$(EXTRACT_SPEC_NODE_DIR="$PWD" EXTRACT_SPEC_NODE6_DIR=/nonexistent EXTRACT_SPEC_WALLET_DIR=/nonexistent \
-         EXTRACT_SPEC_LWD_DIR=/nonexistent EXTRACT_SPEC_LINE=$line python3 "$ws/scripts/extract_spec.py" $check) || { echo "$outp"; return 1; }
+  # A generator whose newest line is rpcversion 14 checks a copy of doc/ with 15 put back to 14 in the rpc doc's
+  # title and yed_getinfo example and in the contract's two fields. A generator with a line for 15 fails here:
+  # name that line above and remove this.
+  if [ "$features" = 1 ]; then
+    copy=$(mktemp -d) && cp -R doc "$copy/doc" && node=$copy
+    WS="$ws" python3 - "$copy/doc" <<'PY' || { rm -rf "$copy"; return 1; }
+import os, sys
+sys.path.insert(0, os.path.join(os.environ["WS"], "scripts"))
+import extract_spec
+if any(ver > 14 for _, ver, _ in extract_spec.LATER_LINES):
+    sys.exit("the generator has a line past rpcversion 14: use it instead of the bridge in leg_contract_generator")
+for name, fields in (("yellowback-rpc.md", (("(`yed_*`), rpcversion %d\n", 1), ('"rpcversion": %d,', 1))),
+                     ("yellowback-rpc-contract.json", (('"rpcversion": %d,', 2),))):
+    path = os.path.join(sys.argv[1], name)
+    with open(path, encoding="utf-8", newline="") as fh:
+        text = fh.read()
+    for field, times in fields:
+        if text.count(field % 15) != times or field % 14 in text:
+            sys.exit("doc/%s does not state %r exactly %d time(s)" % (name, field % 15, times))
+        text = text.replace(field % 15, field % 14)
+    with open(path, "w", encoding="utf-8", newline="") as fh:
+        fh.write(text)
+PY
+  fi
+  outp=$(EXTRACT_SPEC_NODE_DIR="$node" EXTRACT_SPEC_NODE6_DIR=/nonexistent EXTRACT_SPEC_WALLET_DIR=/nonexistent \
+         EXTRACT_SPEC_LWD_DIR=/nonexistent EXTRACT_SPEC_LINE=$line python3 "$ws/scripts/extract_spec.py" $check) || { echo "$outp"; [ -z "$copy" ] || rm -rf "$copy"; return 1; }
+  [ -z "$copy" ] || rm -rf "$copy"
   echo "$outp"
   # A skipped node tree is a vacuous pass: insist that both of this tree's copies were compared.
   grep -q 'copies match.*doc/yellowback-spec\.md.*doc/yellowback-rpc-contract\.json' <<< "$outp" \
@@ -844,7 +873,7 @@ leg block "rule -> test tags, v3 identifiers (v3 plan §7)" leg_rule_tags_v3
 [ "$interm" = 0 ] || leg block "rule -> test tags, in-term identifiers (in-term plan section 4)" leg_rule_tags_interm
 if [ "$mode" = upgrade ]; then
   if [ "$pqready" = 1 ]; then
-    leg block "RPC contract = the workspace generator's pqready-line output (rpcversion 14)" leg_contract_generator
+    leg block "RPC contract = the workspace generator's pqready-line output (rpcversion 14; 15 through the bridge)" leg_contract_generator
   elif [ "$beta4" = 1 ]; then
     leg block "RPC contract = the workspace generator's beta4-line output (rpcversion 11)" leg_contract_generator
   elif [ "$beta3" = 1 ]; then

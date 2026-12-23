@@ -313,6 +313,18 @@ struct Params {
     int nPQCoinbaseProtocolVersion = 0;
 
     /**
+     * Policy, NEVER part of a block's verdict: the first-use height of shared signatures and Falcon multisig
+     * (doc/pqready.md). 0: none, and no peer minimum. Regtest: -pqfeaturesuseheight=<h>.
+     */
+    int nPQFeaturesUseHeight = 0;
+
+    /**
+     * Policy: the peer protocol version of those features, advertised at once and asked of peers from tip
+     * nPQFeaturesUseHeight - 1. 0: none. Regtest: -pqfeaturesprotocolversion=<v>.
+     */
+    int nPQFeaturesProtocolVersion = 0;
+
+    /**
      * D-Q-31 (owner, 2026-10-11): the least maturity a vault signer set may be created with -- every set's members
      * have at least this exit window (the bond exit delay is the set's maturity). 16,128 blocks (14 days) on mainnet;
      * testnet-yb-slow the same, testnet-yb-fast 48 (testnet plan D4); regtest 2 so the suites run. Read once at init into

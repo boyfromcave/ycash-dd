@@ -423,6 +423,61 @@ coinbase may create and which coins a later transaction must shield, and neither
 a script. Given up for the smaller footprint: one uniform rule from one height, and a general
 "eligible coinbase script" mechanism.
 
+## The post-quantum features of 6.25.0-beta7
+
+Two features on top of `OP_CHECKPQSIG`, neither with an upgrade or a branch ID of its own: shared signatures and Falcon multisig.
+This section holds what they have in common; each has its own part below. The third, Bonsai, is on ycash6 and kogany only.
+
+**Two heights each, for two questions.**
+
+| | Consensus height | First-use height |
+|---|---|---|
+| Question | May a block hold it? | Does this node relay it, put it in a template, or let its wallet make it? |
+| Asked by | `IsPQFeatureActive`, the script flags | `IsPQFeatureUsable`, and the peer minimum |
+| Shared signatures | PQREADY's | `nPQFeaturesUseHeight` for both, never below the consensus height |
+| Falcon multisig | the later of PQREADY's and `pqFalconHeight` | the same |
+
+The first-use height (`H_U`, `nPQFeaturesUseHeight`) is policy and never part of a block's verdict: every node of a network can be
+updated before the first such transaction is made. 0 means none: each feature is used from its consensus height, and there is no peer
+minimum.
+
+**The peer minimum.** `nPQFeaturesProtocolVersion` (270400 on the fast testnet, 0 elsewhere) is advertised at once and asked of peers
+from tip `H_U - 1` (`MinPeerProtoVersionAt`), the tip at which the mempool first takes a new form: a connected peer below it is
+disconnected at its next message, a new connection is refused as obsolete. (270300 is asked from tip step 1.) Serialization stays at
+270200.
+
+**After a reorganisation to a tip below `H_U - 1`** older peers can connect again. A mempool may still hold new-form transactions.
+They must then be neither mined nor announced: older peers refuse them and may score this node. This build has no such transaction and
+no such rule: the rule comes with the relay hooks, before any feature is built.
+
+**No public network has a first-use height yet**: the release that ships the features sets it for the fast testnet, and
+`qa/yellowback-release-heights.sh` refuses a release without it (rule R12).
+Mainnet, testnet-yb-slow and testnet-legacy have no PQREADY height, so they have none of the features.
+
+    -pqfeaturesuseheight=<h>         the first-use height (default: 0)
+    -pqfeaturesprotocolversion=<v>   the version to advertise, and to ask of peers from the tip below the first-use height (default: 0)
+
+The two options are for regtest; another network refuses to start with one. Refused on every network: `The first-use height of the
+post-quantum features requires PQREADY active at or below it`, and a schedule whose peer minimum is above the version the node itself
+advertises. The first-use height is not recorded in the block database.
+
+What a client reads is `getblockchaininfo.pqfeatures` (doc/yellowback-rpc.md). Test: `qa/rpc-tests/pq_features_peer_minimum.py` and
+`src/test/pq_features_tests.cpp`. Not tested: anything that needs a built feature.
+
+### Shared signatures
+
+Not in this build yet.
+
+### Falcon multisig
+
+Not in this build yet.
+
+### Bonsai
+
+Never on this line: scheme 3 is `SCRIPT_ERR_PQ_SCHEME` at every height, there is no Bonsai height and no `-pqbonsaiheight`.
+`PQFeature::BONSAI` and the script flag `SCRIPT_VERIFY_PQ_BONSAI` exist only to keep their places; nothing sets the flag. On a network
+with a Bonsai height (none has one yet) this node refuses a block that spends a scheme 3 coin.
+
 ## Regtest
 
     -pqcoinbaseheight=<h>        step 1 (default: PQREADY's height)
@@ -472,11 +527,11 @@ that pays by `getcoinbasetemplatefor` refuses a miner whose address kind is not 
 (a coinbase pays post-quantum addresses only from height <h2>)` (the existing error, code -5, with
 the reason appended).
 
-`rpcversion` is **14** (`YELLOWBACK_RPC_VERSION` in `src/rpc/yellowback.cpp`): this line moves from 11
-to 14 for these additions, as ycash6 moves from 13 to 14, so every node line reports one number
+`rpcversion` is **15** (`YELLOWBACK_RPC_VERSION` in `src/rpc/yellowback.cpp`; 15 is the features of 6.25.0-beta7, above). The coinbase
+rule took 14: this line moved from 11 to 14 for these additions, as ycash6 moved from 13 to 14, so every node line reports one number
 (the lead architect's decision of 2026-12-13). 12 and 13 are the Yugen line's steps (the `yugen_*`
-calls and Yugen free movement); this line has no Yugen, never took them, and reports 14 without
-them. No `yed_*`, `vault_*` or `set_*` result changes shape. The peer protocol version stays 270200.
+calls and Yugen free movement); this line has no Yugen and never took
+them. No `yed_*`, `vault_*` or `set_*` result changes shape. The wire format stays that of protocol version 270200.
 
 ### What a pool needs
 

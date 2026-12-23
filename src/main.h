@@ -141,6 +141,9 @@ static const unsigned int DEFAULT_BANSCORE_THRESHOLD = 100;
 /** Default for -nurejectoldversions */
 static const bool DEFAULT_NU_REJECT_OLD_VERSIONS = true;
 
+/** Default for -pqsharesigs: the wallet signs coins of one post-quantum address with one shared signature. */
+static const bool DEFAULT_PQ_SHARE_SIGS = true;
+
 /** Default for -blockprefetch */
 static const bool DEFAULT_BLOCK_PREFETCH_ENABLED = false;
 /** Default for -prefetchnumthreads */
@@ -473,6 +476,48 @@ unsigned int GetVaultScriptFlags(int nHeight, const Consensus::Params& params);
  * nHeight >= params.pqFalconHeight (quantum spec R-A2). The one test for Falcon activation.
  */
 bool IsPQFalconActive(const Consensus::Params& params, int nHeight);
+
+/**
+ * Consensus: OP_CHECKPQSIG scheme 0x03 (Bonsai) is admitted at nHeight. Never on this line, which has no Bonsai
+ * height; the other node lines have one.
+ */
+bool IsPQBonsaiActive(const Consensus::Params& params, int nHeight);
+
+/** The post-quantum features of 6.25.0-beta7 (doc/pqready.md): shared signatures, Falcon multisig, Bonsai. */
+enum class PQFeature { SHARED, MULTISIG, BONSAI };
+
+/** This build implements the feature. */
+bool IsPQFeatureBuilt(PQFeature feature);
+
+/**
+ * The first height at which the network's consensus parameters admit the feature, built or not: PQREADY's
+ * for SHARED, with Falcon's for MULTISIG; nothing where the network has no such height, and for BONSAI.
+ */
+std::optional<int> PQFeatureHeight(const Consensus::Params& params, PQFeature feature);
+
+/** Consensus: the feature is built and its height is reached. Block verdicts ask this one, never the next. (`built`: for tests.) */
+bool IsPQFeatureActive(const Consensus::Params& params, PQFeature feature, int nHeight, bool (*built)(PQFeature) = IsPQFeatureBuilt);
+
+/**
+ * Policy, never consensus: relay, block templates and wallets may use the feature in a block at nNextHeight:
+ * IsPQFeatureActive and nNextHeight >= params.nPQFeaturesUseHeight.
+ */
+bool IsPQFeatureUsable(const Consensus::Params& params, PQFeature feature, int nNextHeight, bool (*built)(PQFeature) = IsPQFeatureBuilt);
+
+/**
+ * The minimum protocol version a peer must advertise while the tip is at nHeight: the current epoch's
+ * nProtocolVersion, raised to nPQCoinbaseProtocolVersion from nPQCoinbaseHeight (step 1; pqready plan PQ-D26,
+ * RC-3), and to nPQFeaturesProtocolVersion from tip nPQFeaturesUseHeight - 1, when the next block may hold what
+ * IsPQFeatureUsable admits to the mempool; on a network that sets them. With nPQFeaturesUseHeight 0 the
+ * features have no minimum. A peer rule, not a consensus rule.
+ */
+int MinPeerProtoVersionAt(int nHeight, const Consensus::Params& params);
+
+/**
+ * Why this node must not start with these parameters, or nothing: a first-use height without PQREADY at or below it,
+ * or a peer minimum above the version this node advertises (its own nodes would refuse each other).
+ */
+std::optional<std::string> PQFeatureParamsError(const Consensus::Params& params);
 
 /**
  * The PQREADY coinbase rule (PQREADY plan PQ-D4..PQ-D6, PQ-D11..PQ-D13, PQ-D22; doc/pqready.md).
