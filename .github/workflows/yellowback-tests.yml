@@ -73,11 +73,9 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  # The branches a scheduled run fans out to (schedule-fanout). Same set as the push list above.
-  # GitHub reads this from the default branch's copy (upgrade/vault), so the in-term line's entry here
-  # starts its nightly only once upgrade/vault lists it too; on this branch it also names the in-term
-  # line as a node-line branch for the audit's cross-line fetch (and the post-quantum line likewise).
-  SCHEDULE_REFS: harden/yellowback upgrade/vault upgrade/vault-in-term upgrade/quantum-vaults
+  # The live line, the only branch with scheduled runs (2026-12-20). The audit's cross-line step reads
+  # it: a branch named here is compared with ycash6's branch of the same name. It starts no run itself.
+  SCHEDULE_REFS: upgrade/pqready
   # The branches the scheduled run dispatches its tier to, besides upgrade/vault itself: none (owner,
   # 2026-10-09). SCHEDULE_REFS above still names the node-line branches for the audit's cross-line fetch.
   FANOUT_REFS: ""
