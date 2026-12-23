@@ -1,4 +1,7 @@
 name: yellowback tests
+# A dispatched run's title names its tier, so schedule-fanout can see whether a commit already had a
+# green run of the tier it would start (other events keep GitHub's default title).
+run-name: ${{ github.event_name == 'workflow_dispatch' && format('yellowback tests ({0}) {1}', inputs.tier, github.ref_name) || '' }}
 
 # Fork-local CI for Ycash Yellowback (YED). Upstream Ycash runs no tests in CI (book.yml only).
 #
@@ -17,10 +20,10 @@ name: yellowback tests
 #                           that touches no overlay path passes them in seconds. Full variants stay nightly.
 #   weekly Sunday 04:00   weekly-fuzz (one job per target, 30 min, corpus PR) -- never blocks
 #   (dispatch weekly)
-#   schedule              GitHub runs `schedule` on the default branch only (upgrade/vault), which runs
-#                         its own nightly/weekly tier. schedule-fanout dispatches the same tier on the
-#                         FANOUT_REFS branches; that list is empty (owner, 2026-10-09: scheduled runs on
-#                         upgrade/vault only). Dispatch another branch's nightly by hand when needed.
+#   schedule              only the schedule-fanout job: it dispatches the nightly (03:00) or weekly (Sunday
+#                         04:00) tier on upgrade/pqready unless its tip already had a green run of that
+#                         tier; the weekly fuzz also needs a change to the fuzzed code or a new month.
+#                         Dispatch another branch's tier by hand when needed.
 #
 # EXPECTED WALL CLOCK of the push tier (GitHub-hosted ubuntu-22.04, 4 vCPU; measured 2026-10-04 on the
 # old single job: depends cold 13 min, build 16.6 min without ccache, unit 4.6 min, functional 36.4 min
@@ -40,16 +43,9 @@ name: yellowback tests
 # signer probe are the early, named message. qa/yellowback-audit.sh fails a run without the flag.
 on:
   push:
-    # The node lines' branches; feature/yellowback-price-attest is the branch of record they return to.
-    # upgrade/vault-in-term (in-term claims plan §7, T6) is the in-term line, cut from upgrade/vault;
-    # upgrade/quantum-vaults (quantum plan rev 2) is the post-quantum line, cut from the in-term line.
-    branches: &node-line-branches
-      - harden/yellowback
-      - upgrade/vault
-      - upgrade/pqready
-      - upgrade/vault-in-term
-      - upgrade/quantum-vaults
-      - feature/yellowback-price-attest
+    # The live line only (2026-12-23, compute): it runs once per pull request and once after a merge. A
+    # record branch (upgrade/vault, feature/yellowback-price-attest, ...) runs by hand (tier push).
+    branches: &node-line-branches [upgrade/pqready]
   pull_request:
     branches: *node-line-branches
   schedule:
@@ -73,12 +69,12 @@ concurrency:
   cancel-in-progress: true
 
 env:
+  # Paths a docs-only pull request may touch (the `changes` job). Text and pictures only: the functional
+  # scripts read doc/*.json (the RPC contracts).
+  DOCS_ONLY_PATHS: '^(doc/.*\.(md|png|gif|1)|.*\.md|COPYING|INSTALL|contrib/debian/copyright)$'
   # The live line, the only branch with scheduled runs (2026-12-20). The audit's cross-line step reads
   # it: a branch named here is compared with ycash6's branch of the same name. It starts no run itself.
   SCHEDULE_REFS: upgrade/pqready
-  # The branches the scheduled run dispatches its tier to, besides upgrade/vault itself: none (owner,
-  # 2026-10-09). SCHEDULE_REFS above still names the node-line branches for the audit's cross-line fetch.
-  FANOUT_REFS: ""
   # History of this list: plan section 6.0 item 6 plus yellowback_hardening (2026-09-11: mining,
   # enforcement, stock_node and hardening had been registered but never run); the three
   # yellowback_attest* scripts (2026-09-20, same omission); yellowback_quote (2026-09-22, needs 3.11's
@@ -197,8 +193,34 @@ env:
 jobs:
   # ── push tier ────────────────────────────────────────────────────────────────────────────────────
 
+  # Docs-only pull requests (as on ycash6): every changed path is text or a picture, so the build and what
+  # needs it are skipped; `audit` and `python` (the spec copies, the lists) still run. Pushes and dispatches
+  # always run it all. An API error fails this job, visibly.
+  changes:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      heavy: ${{ steps.paths.outputs.heavy }}
+    steps:
+      - name: Is this a docs-only pull request?
+        id: paths
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" != pull_request ]; then echo heavy=true >> "$GITHUB_OUTPUT"; exit 0; fi
+          files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files" -q '.[].filename')
+          printf '%s\n' "$files"
+          if [ -n "$files" ] && ! printf '%s\n' "$files" | grep -qvE "$DOCS_ONLY_PATHS"; then
+            echo "docs-only change: the build and test jobs are skipped"; echo heavy=false >> "$GITHUB_OUTPUT"
+          else
+            echo heavy=true >> "$GITHUB_OUTPUT"
+          fi
+
   build:
-    if: github.event_name == 'push' || github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && (inputs.tier == 'all' || inputs.tier == 'push'))
+    needs: changes
+    if: needs.changes.outputs.heavy == 'true' && (github.event_name == 'push' || github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && (inputs.tier == 'all' || inputs.tier == 'push')))
     runs-on: ubuntu-22.04
     timeout-minutes: 90
     env:
@@ -296,7 +318,8 @@ jobs:
 
   sidecars:
     # yolo and chain-viz, built once per pinned commit and kept in the cache as binaries.
-    if: github.event_name == 'push' || github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && (inputs.tier == 'all' || inputs.tier == 'push'))
+    needs: changes
+    if: needs.changes.outputs.heavy == 'true' && (github.event_name == 'push' || github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && (inputs.tier == 'all' || inputs.tier == 'push')))
     runs-on: ubuntu-22.04
     timeout-minutes: 30
     steps:
@@ -602,7 +625,8 @@ jobs:
   # rust-toolchain.toml pins, never by depends; its own lock. Also proves fixtures/expected.json is still
   # what the Python aggregator (the reference) computes.
   agent:
-    if: github.event_name == 'push' || github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && (inputs.tier == 'all' || inputs.tier == 'push'))
+    needs: changes
+    if: needs.changes.outputs.heavy == 'true' && (github.event_name == 'push' || github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && (inputs.tier == 'all' || inputs.tier == 'push')))
     runs-on: ubuntu-22.04
     timeout-minutes: 40
     defaults:
@@ -1014,35 +1038,44 @@ jobs:
   # ── schedule fan-out ─────────────────────────────────────────────────────────────────────────────
 
   schedule-fanout:
-    # GitHub fires `schedule` only on the default branch. That run dispatches the same tier on every other
-    # node-line branch, where workflow_dispatch runs that branch's own copy of this file. A branch that
-    # does not exist on the remote (or whose copy predates the `tier` input) is a warning, not a failure.
+    # GitHub fires `schedule` only on the default branch. The scheduled run starts no test itself: it
+    # dispatches the tier, so that a green one is found by its title and commit (as on ycash6).
     if: github.event_name == 'schedule'
     runs-on: ubuntu-22.04
     timeout-minutes: 5
     permissions:
       actions: write
     steps:
-      - name: Dispatch the tier on the other node-line branches
+      - name: Dispatch the scheduled tier, skipping a tip that already had a green run of it
+        # 03:00 daily: nightly on upgrade/pqready (the line being built). Sunday 04:00: weekly (fuzz) on
+        # upgrade/pqready. No other branch has a scheduled tier (lead architect, 2026-12-20): upgrade/yugen
+        # and upgrade/vault are records; dispatch a tier there by hand when needed.
+        # A tip whose commit already has a successful run of that tier is not run again (tier all includes
+        # the nightly, not the fuzz). The weekly tier also needs a change to the fuzzed code in the last
+        # eight days, or the month's first Sunday (2026-12-23, compute). API reads at job start, nothing waits.
         env:
           GH_TOKEN: ${{ github.token }}
-          TIER: ${{ github.event.schedule == '0 4 * * 0' && 'weekly' || 'nightly' }}
-          THIS_REF: ${{ github.ref_name }}
+          CRON: ${{ github.event.schedule }}
         run: |
-          [ -n "$FANOUT_REFS" ] || echo "no FANOUT_REFS: the scheduled tier runs on $THIS_REF only"
-          for r in $FANOUT_REFS; do
-            [ "$r" = "$THIS_REF" ] && continue
-            if gh workflow run yellowback-tests.yml --repo "$GITHUB_REPOSITORY" --ref "$r" -f tier="$TIER"; then
-              echo "dispatched $TIER on $r"
-            else
-              echo "::warning::could not dispatch $TIER on $r"
-            fi
-          done
+          branch=upgrade/pqready
+          if [ "$CRON" = '0 4 * * 0' ]; then tier=weekly same='weekly'; else tier=nightly same='nightly|all'; fi
+          sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/$branch" -q .sha)
+          if [ "$tier" = weekly ] && [ "$(date -u +%-d)" -gt 7 ]; then
+            old=$(gh api "repos/$GITHUB_REPOSITORY/commits?sha=$branch&until=$(date -u -d '8 days ago' +%Y-%m-%dT%H:%M:%SZ)&per_page=1" -q '.[0].sha')
+            # 300 files is the API's limit: such a change counts as fuzzed code. An API error runs the tier.
+            changed=$(gh api "repos/$GITHUB_REPOSITORY/compare/$old...$sha" -q 'if (.files | length) >= 300 then 300 else
+              [.files[].filename | select(test("^(src|depends)/")) | select(test("^src/(test|gtest|bench)/|^src/fuzzing/[^/]+/(input|crashes)/") | not)] | length end') || changed=1
+            if [ "$changed" = 0 ]; then echo "$branch: fuzzed code unchanged for eight days; skipped until it changes or the month's first Sunday"; exit 0; fi
+          fi
+          done_before=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/yellowback-tests.yml/runs?head_sha=$sha&status=success&event=workflow_dispatch&per_page=50" \
+            -q "[.workflow_runs[] | select(.display_title | test(\"[(]($same)[)]\"))] | length")
+          if [ "${done_before:-0}" -gt 0 ]; then echo "$branch $sha: already green at tier $tier; skipped"; exit 0; fi
+          gh workflow run yellowback-tests.yml --repo "$GITHUB_REPOSITORY" --ref "$branch" -f tier="$tier"
 
   # ── nightly tier ─────────────────────────────────────────────────────────────────────────────────
 
   nightly:
-    if: (github.event_name == 'schedule' && github.event.schedule == '0 3 * * *') || (github.event_name == 'workflow_dispatch' && (inputs.tier == 'all' || inputs.tier == 'nightly'))
+    if: github.event_name == 'workflow_dispatch' && (inputs.tier == 'all' || inputs.tier == 'nightly')
     runs-on: ubuntu-22.04
     timeout-minutes: 600
     permissions:
@@ -1312,7 +1345,7 @@ jobs:
   # qa/yellowback-coverage-floor.sh. Nightly; never block; open an issue on failure. No ccache: their
   # flags differ from the push build's, so its cache would only cost space.
   lockorder:
-    if: (github.event_name == 'schedule' && github.event.schedule == '0 3 * * *') || (github.event_name == 'workflow_dispatch' && (inputs.tier == 'all' || inputs.tier == 'nightly'))
+    if: github.event_name == 'workflow_dispatch' && (inputs.tier == 'all' || inputs.tier == 'nightly')
     runs-on: ubuntu-22.04
     timeout-minutes: 600
     permissions:
@@ -1402,7 +1435,7 @@ jobs:
             --body "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" || true
 
   sanitizers:
-    if: (github.event_name == 'schedule' && github.event.schedule == '0 3 * * *') || (github.event_name == 'workflow_dispatch' && (inputs.tier == 'all' || inputs.tier == 'nightly'))
+    if: github.event_name == 'workflow_dispatch' && (inputs.tier == 'all' || inputs.tier == 'nightly')
     runs-on: ubuntu-22.04
     timeout-minutes: 600
     permissions:
@@ -1492,7 +1525,7 @@ jobs:
             --body "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" || true
 
   coverage:
-    if: (github.event_name == 'schedule' && github.event.schedule == '0 3 * * *') || (github.event_name == 'workflow_dispatch' && (inputs.tier == 'all' || inputs.tier == 'nightly'))
+    if: github.event_name == 'workflow_dispatch' && (inputs.tier == 'all' || inputs.tier == 'nightly')
     runs-on: ubuntu-22.04
     timeout-minutes: 600
     permissions:
@@ -1613,7 +1646,7 @@ jobs:
   # or exited non-zero.
 
   weekly-fuzz-list:
-    if: (github.event_name == 'schedule' && github.event.schedule == '0 4 * * 0') || (github.event_name == 'workflow_dispatch' && inputs.tier == 'weekly')
+    if: github.event_name == 'workflow_dispatch' && inputs.tier == 'weekly'
     runs-on: ubuntu-22.04
     timeout-minutes: 5
     outputs:
