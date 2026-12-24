@@ -17,6 +17,7 @@
 #include "consensus/funding.h"
 #include "consensus/upgrades.h"
 #include "consensus/validation.h"
+#include "crypto/pq/bonsai.h"
 #include "crypto/pq/scheme.h"
 #include "deprecation.h"
 #include "experimental_features.h"
@@ -26,9 +27,12 @@
 #include "metrics.h"
 #include "net.h"
 #include "policy/policy.h"
+#include "policy/pqfeatures.h"
 #include "pow.h"
 #include "reverse_iterator.h"
 #include "rpc/register.h"
+#include "script/pqmultisig.h"
+#include "script/pqshared.h"
 #include "txmempool.h"
 #include "ui_interface.h"
 #include "undo.h"
@@ -800,9 +804,9 @@ bool IsPQBonsaiActive(const Consensus::Params& params, int nHeight)
 bool IsPQFeatureBuilt(PQFeature feature)
 {
     switch (feature) {
-    case PQFeature::SHARED: return false;
-    case PQFeature::MULTISIG: return false;
-    case PQFeature::BONSAI: return false;  // for good: this line does not have it
+    case PQFeature::SHARED: return PQSharedBuilt();
+    case PQFeature::MULTISIG: return PQMultisigBuilt();
+    case PQFeature::BONSAI: return pq::BonsaiBuilt();  // for good: this line does not have it
     }
     return false;
 }
@@ -834,11 +838,15 @@ bool IsPQFeatureUsable(const Consensus::Params& params, PQFeature feature, int n
     return IsPQFeatureActive(params, feature, nNextHeight, built) && nNextHeight >= params.nPQFeaturesUseHeight;
 }
 
-bool IsPQCoinbaseScript(const CScript& script)
+bool IsPQCoinbaseScript(const Consensus::Params& params, int nHeight, const CScript& script)
 {
     // The list of coinbase-eligible shapes. TX_PQPKH: 0x20 <keyHash:32> OP_n OP_CHECKPQSIG, n registered.
-    if (script.size() == 35 && script[0] == 0x20 && script[33] >= OP_1 && script[33] <= OP_16 && script[34] == OP_CHECKPQSIG)
-        return pq::IsKnownScheme((uint8_t)CScript::DecodeOP_N((opcodetype)script[33]));
+    if (script.size() == 35 && script[0] == 0x20 && script[33] >= OP_1 && script[33] <= OP_16 && script[34] == OP_CHECKPQSIG) {
+        const uint8_t scheme = (uint8_t)CScript::DecodeOP_N((opcodetype)script[33]);
+        // Bonsai has a height, which this line never reaches (IsPQBonsaiActive).
+        if (scheme == pq::SCHEME_BONSAI) return IsPQFeatureActive(params, PQFeature::BONSAI, nHeight);
+        return pq::IsKnownScheme(scheme);
+    }
     return false;
 }
 
@@ -846,12 +854,20 @@ bool IsPQCoinbaseSchemeInactive(const Consensus::Params& params, int nHeight, co
 {
     // A coinbase-eligible script whose scheme no spend in a block at nHeight could verify
     // (GetVaultScriptFlags): scheme 0x01 is admitted from UPGRADE_PQREADY, scheme 0x02 from
-    // pqFalconHeight. A registered scheme with no activation named here counts as inactive.
-    if (!IsPQCoinbaseScript(script)) return false;
+    // pqFalconHeight, scheme 0x03 wherever the script is eligible. A registered scheme with no activation named here
+    // counts as inactive.
+    if (!IsPQCoinbaseScript(params, nHeight, script)) return false;
     const uint8_t scheme = (uint8_t)CScript::DecodeOP_N((opcodetype)script[33]);
     if (scheme == pq::SCHEME_SLH_DSA_SHA2_128S) return !params.NetworkUpgradeActive(nHeight, Consensus::UPGRADE_PQREADY);
     if (scheme == pq::SCHEME_FN_DSA_512) return !IsPQFalconActive(params, nHeight);
+    if (scheme == pq::SCHEME_BONSAI) return false;
     return true;
+}
+
+bool IsPQCoinbaseSchemeUnusable(const Consensus::Params& params, int nNextHeight, const CScript& script)
+{
+    if (IsPQCoinbaseSchemeInactive(params, nNextHeight, script)) return true;
+    return IsPQCoinbaseScript(params, nNextHeight, script) && script[33] == OP_3 && !IsPQFeatureUsable(params, PQFeature::BONSAI, nNextHeight);
 }
 
 bool IsPQCoinbaseStep1Active(const Consensus::Params& params, int nHeight)
@@ -870,7 +886,7 @@ bool IsPQCoinbaseStep2Active(const Consensus::Params& params, int nHeight)
 bool IsCoinbaseShieldingWaived(const Consensus::Params& params, int nSpendHeight, const CScript& script)
 {
     if (IsPQCoinbaseStep2Active(params, nSpendHeight)) return true;
-    return IsPQCoinbaseStep1Active(params, nSpendHeight) && IsPQCoinbaseScript(script);
+    return IsPQCoinbaseStep1Active(params, nSpendHeight) && IsPQCoinbaseScript(params, nSpendHeight, script);
 }
 
 unsigned int GetVaultScriptFlags(int nHeight, const Consensus::Params& params)
@@ -1280,7 +1296,7 @@ bool ContextualCheckTransaction(
     }
     if (tx.IsCoinBase() && IsPQCoinbaseStep2Active(consensus, nHeight)) {
         for (const CTxOut& out : tx.vout) {
-            if (out.nValue != 0 && !IsPQCoinbaseScript(out.scriptPubKey))
+            if (out.nValue != 0 && !IsPQCoinbaseScript(consensus, nHeight, out.scriptPubKey))
                 return state.DoS(
                     dosLevelConstricting,
                     error("ContextualCheckTransaction(): coinbase pays a script that is not post-quantum at or above the post-quantum coinbase height"),
@@ -1976,6 +1992,10 @@ bool AcceptToMemoryPool(
         nValueIn = view.GetValueIn(tx);
 
         view.SetBackend(dummy);
+
+        // First use of the post-quantum features, also where standardness is not required.
+        if (const auto refusal = PQFeatureRelayRefusal(tx, view, chainparams.GetConsensus(), nextBlockHeight))
+            return state.DoS(0, false, REJECT_NONSTANDARD, *refusal);
 
         // Check for non-standard pay-to-script-hash in inputs
         if (chainparams.RequireStandard() && !AreInputsStandard(tx, view, consensusBranchId, vaultSnapshot.get()))

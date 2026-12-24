@@ -773,7 +773,7 @@ UniValue getblocktemplate(const UniValue& params, bool fHelp)
             // From step 2 of the PQREADY coinbase rule the node's coinbase leaves the voluntary fund output out
             // (miner.cpp): the percentage and the value below then say 0.
             const bool fPQFundLeftOut = consensus.NetworkUpgradeActive(nextHeight, Consensus::UPGRADE_YCASH) && IsPQCoinbaseStep2Active(consensus, nextHeight) &&
-                                        !IsPQCoinbaseScript(Params().GetFoundersRewardScriptAtHeight(nextHeight));
+                                        !IsPQCoinbaseScript(consensus, nextHeight, Params().GetFoundersRewardScriptAtHeight(nextHeight));
             entry.pushKV("ydfpercentage", nextHeight < Params().GetYdfMandateEndHeight() ? 5 : fPQFundLeftOut ? 0 : GetArg("-ydf", DEFAULT_YDF_FEE_PERCENTAGE));
             // The fund output's value by the rule the coinbase is built with (miner.cpp, SetFoundersRewardAndGetMinerValue),
             // as getblocksubsidy derives it, not vout[1]: a Sapling miner address has no transparent output of its
@@ -1045,7 +1045,7 @@ UniValue getblocksubsidy(const UniValue& params, bool fHelp)
             unsigned int nYdfFeePercentage = GetArg("-ydf", DEFAULT_YDF_FEE_PERCENTAGE);
             nFoundersReward = nMinerReward * nYdfFeePercentage / 100;   // optional percentage to Ycash founders, or none at all (ydf=0 in ycash.conf)  
             // From step 2 of the PQREADY coinbase rule the node's coinbase leaves the output out (miner.cpp).
-            if (IsPQCoinbaseStep2Active(consensus, nHeight) && !IsPQCoinbaseScript(Params().GetFoundersRewardScriptAtHeight(nHeight)))
+            if (IsPQCoinbaseStep2Active(consensus, nHeight) && !IsPQCoinbaseScript(consensus, nHeight, Params().GetFoundersRewardScriptAtHeight(nHeight)))
                 nFoundersReward = 0;
         }
     }
@@ -1254,7 +1254,7 @@ UniValue getcoinbasetemplatefor(const UniValue& params, bool fHelp)
         // A post-quantum address of a scheme that is not active at nHeight: from step 1 consensus refuses the
         // output (bad-cb-pq-scheme-inactive); before it the coin could not be spent until the scheme is admitted.
         if (strAddressType == "pq" &&
-            IsPQCoinbaseSchemeInactive(consensus, nHeight, std::get<boost::shared_ptr<CReserveScript>>(minerAddress)->reserveScript))
+            IsPQCoinbaseSchemeUnusable(consensus, nHeight, std::get<boost::shared_ptr<CReserveScript>>(minerAddress)->reserveScript))
             throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, strprintf("Address type cannot receive a coinbase at height %d: pq (the address's signature scheme is not active at that height)", nHeight));
 
         // From NU5 the header commits to the coinbase (hashBlockCommitments), so a coinbase cannot be paired

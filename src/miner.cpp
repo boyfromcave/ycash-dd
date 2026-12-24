@@ -25,6 +25,7 @@
 #include "net.h"
 #include "zcash/Note.hpp"
 #include "policy/policy.h"
+#include "policy/pqfeatures.h"
 #include "pow.h"
 #include "primitives/transaction.h"
 #include "random.h"
@@ -129,7 +130,7 @@ bool IsShieldedMinerAddress(const MinerAddress& minerAddr) {
 std::string PQCoinbaseMinerAddressRefusal(const MinerAddress& minerAddr, int nHeight, const Consensus::Params& consensus)
 {
     const auto script = std::get_if<boost::shared_ptr<CReserveScript>>(&minerAddr);
-    const bool pq = script && script->get() && IsPQCoinbaseScript((*script)->reserveScript);
+    const bool pq = script && script->get() && IsPQCoinbaseScript(consensus, nHeight, (*script)->reserveScript);
     if (IsPQCoinbaseStep2Active(consensus, nHeight) && !pq) {
         // What to set, exactly. Without -mineraddress the wallet mines to a post-quantum address of its own from
         // step 2 (CWallet::GetAddressForMining), so that case is a wallet that could not make the key.
@@ -156,7 +157,7 @@ std::string PQCoinbaseMinerAddressRefusal(const MinerAddress& minerAddr, int nHe
         return strprintf("the post-quantum -mineraddress is paid from height %d (the PQREADY upgrade); the next block is %d",
                          pqHeight, nHeight);
     }
-    if (pq && IsPQCoinbaseSchemeInactive(consensus, nHeight, (*script)->reserveScript)) {
+    if (pq && IsPQCoinbaseSchemeUnusable(consensus, nHeight, (*script)->reserveScript)) {
         return strprintf("the signature scheme of the post-quantum -mineraddress is not active at height %d, so its reward could "
                          "not be spent; use an address of an active scheme (`getnewaddress pqslh` makes an SLH-DSA-SHA2-128s one)",
                          nHeight);
@@ -283,7 +284,7 @@ public:
                 // The PQREADY coinbase rule, step 2: a coinbase output that carries value pays a
                 // post-quantum script, the fund's included (PQ-D12). The fund's script is not one, so
                 // the voluntary output is left out from that height (init.cpp keeps the mandate below it).
-                if (IsPQCoinbaseStep2Active(chainparams.GetConsensus(), nHeight) && !IsPQCoinbaseScript(chainparams.GetFoundersRewardScriptAtHeight(nHeight))) {
+                if (IsPQCoinbaseStep2Active(chainparams.GetConsensus(), nHeight) && !IsPQCoinbaseScript(chainparams.GetConsensus(), nHeight, chainparams.GetFoundersRewardScriptAtHeight(nHeight))) {
                     if (vFoundersReward > 0 && nHeight == chainparams.GetConsensus().nPQCoinbaseOnlyHeight)
                         LogPrintf("Mining: from height %d a coinbase pays post-quantum addresses only; the development-fund output (-ydf) is left out\n", nHeight);
                     vFoundersReward = 0;
@@ -501,6 +502,10 @@ CBlockTemplate* CreateNewBlock(const CChainParams& chainparams, const MinerAddre
                                         : pblock->GetBlockTime();
 
                 if (tx.IsCoinBase() || !IsFinalTx(tx, nHeight, nLockTimeCutoff) || IsExpiredTx(tx, nHeight))
+                    continue;
+
+                // First use of the post-quantum features: after a reorganisation the mempool can hold what older peers refuse.
+                if (PQFeatureRelayRefusal(tx, CCoinsViewMemPool(pcoinsTip, mempool), chainparams.GetConsensus(), nHeight))
                     continue;
 
                 COrphan* porphan = NULL;

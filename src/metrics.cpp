@@ -498,7 +498,7 @@ int printMetrics(size_t cols, bool mining)
                             // Founders reward is optional
                             vFoundersReward = subsidy * nYdfFeePercentage / 100;
                             // From step 2 of the PQREADY coinbase rule the miner leaves the output out (miner.cpp).
-                            if (IsPQCoinbaseStep2Active(consensusParams, height) && !IsPQCoinbaseScript(Params().GetFoundersRewardScriptAtHeight(height)))
+                            if (IsPQCoinbaseStep2Active(consensusParams, height) && !IsPQCoinbaseScript(consensusParams, height, Params().GetFoundersRewardScriptAtHeight(height)))
                                 vFoundersReward = 0;
                         }
 
