@@ -347,9 +347,46 @@ BOOST_AUTO_TEST_CASE(operations_check_the_lock_after_their_wait)
         std::nullopt, mtx, std::vector<MergeToAddressInputUTXO>{{COutPoint(uint256S("0x54"), 0), COIN, GetScriptForDestination(key)}},
         std::vector<MergeToAddressInputSproutNote>(), std::vector<MergeToAddressInputSaplingNote>(),
         MergeToAddressRecipient(taddr, ""), 1));
+    // With a builder the operation has no other check of the lock.
+    CheckOperationWaits(std::make_shared<AsyncRPCOperation_mergetoaddress>(
+        TransactionBuilder(Params().GetConsensus(), 102, pwalletMain), mtx,
+        std::vector<MergeToAddressInputUTXO>{{COutPoint(uint256S("0x54"), 0), COIN, GetScriptForDestination(key)}},
+        std::vector<MergeToAddressInputSproutNote>(), std::vector<MergeToAddressInputSaplingNote>(),
+        MergeToAddressRecipient(taddr, ""), 1));
 
     UpdateNetworkUpgradeParameters(Consensus::UPGRADE_OVERWINTER, Consensus::NetworkUpgrade::NO_ACTIVATION_HEIGHT);
     UpdateNetworkUpgradeParameters(Consensus::UPGRADE_SAPLING, Consensus::NetworkUpgrade::NO_ACTIVATION_HEIGHT);
+}
+
+/** The wallet locks inside z_sendmany, before the operation reads the key of its Sapling or Sprout address. */
+BOOST_AUTO_TEST_CASE(a_lock_before_the_key_is_read_is_an_error)
+{
+    hold.Release();
+    BOOST_REQUIRE(Unlock());
+    std::vector<std::string> from;
+    {
+        LOCK2(cs_main, pwalletMain->cs_wallet);
+        if (!pwalletMain->HaveHDSeed()) pwalletMain->GenerateNewSeed();
+        from.push_back(KeyIO(Params()).EncodePaymentAddress(pwalletMain->GenerateNewSaplingZKey()));
+        from.push_back(KeyIO(Params()).EncodePaymentAddress(pwalletMain->GenerateNewSproutZKey()));
+    }
+    BOOST_REQUIRE(pwalletMain->Lock());
+    // The seed, which the outgoing viewing key of a transparent source comes from
+    try {
+        (void)pwalletMain->GetHDSeedForRPC();
+        BOOST_ERROR("no error");
+    } catch (const UniValue& e) {
+        BOOST_CHECK_EQUAL(find_value(e, "code").get_int(), RPC_WALLET_UNLOCK_NEEDED);
+    }
+    for (const std::string& address : from) {
+        try {
+            AsyncRPCOperation_sendmany(std::nullopt, CMutableTransaction(), address, {SendManyRecipient(taddr, COIN, "")}, {}, 1);
+            BOOST_ERROR("no error");
+        } catch (const UniValue& e) {
+            BOOST_CHECK_EQUAL(find_value(e, "code").get_int(), RPC_WALLET_UNLOCK_NEEDED);
+            BOOST_CHECK(Contains(find_value(e, "message").get_str(), "The wallet was locked"));
+        }
+    }
 }
 
 BOOST_AUTO_TEST_SUITE_END()

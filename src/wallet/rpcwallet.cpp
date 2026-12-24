@@ -5655,7 +5655,10 @@ UniValue z_mergetoaddress(const UniValue& params, bool fHelp)
                     estimatedTxSize += increase;
                     auto zaddr = entry.address;
                     SproutSpendingKey zkey;
-                    pwalletMain->GetSproutSpendingKey(zaddr, zkey);
+                    if (!pwalletMain->GetSproutSpendingKey(zaddr, zkey)) {
+                        EnsureWalletIsUnlocked();   // it locked during this call
+                        throw JSONRPCError(RPC_INVALID_PARAMETER, "Could not find spending key for payment address.");
+                    }
                     sproutNoteInputs.emplace_back(entry.jsop, entry.note, nValue, zkey);
                     mergedNoteValue += nValue;
                 }
@@ -5679,6 +5682,7 @@ UniValue z_mergetoaddress(const UniValue& params, bool fHelp)
                     estimatedTxSize += increase;
                     libzcash::SaplingExtendedSpendingKey extsk;
                     if (!pwalletMain->GetSaplingExtendedSpendingKey(entry.address, extsk)) {
+                        EnsureWalletIsUnlocked();   // it locked during this call
                         throw JSONRPCError(RPC_INVALID_PARAMETER, "Could not find spending key for payment address.");
                     }
                     saplingNoteInputs.emplace_back(entry.op, entry.note, nValue, extsk.expsk);

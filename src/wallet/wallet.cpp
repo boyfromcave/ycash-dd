@@ -3867,6 +3867,8 @@ bool CWallet::SetCryptedHDSeed(const uint256& seedFp, const std::vector<unsigned
 HDSeed CWallet::GetHDSeedForRPC() const {
     HDSeed seed;
     if (!pwalletMain->GetHDSeed(seed)) {
+        if (IsLocked())
+            throw JSONRPCError(RPC_WALLET_UNLOCK_NEEDED, "Error: Please enter the wallet passphrase with walletpassphrase first.");
         throw JSONRPCError(RPC_WALLET_ERROR, "HD seed not found");
     }
     return seed;

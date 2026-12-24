@@ -117,7 +117,14 @@ AsyncRPCOperation_sendmany::AsyncRPCOperation_sendmany(
 
             isfromzaddr_ = true;
             frompaymentaddress_ = address;
-            spendingkey_ = std::visit(GetSpendingKeyForPaymentAddress(pwalletMain), address).value();
+            const auto spendingKey = std::visit(GetSpendingKeyForPaymentAddress(pwalletMain), address);
+            if (!spendingKey.has_value()) {
+                // The key is there (above), so the wallet is locked: the timer of walletpassphrase takes no cs_wallet.
+                throw JSONRPCError(RPC_WALLET_UNLOCK_NEEDED,
+                    "Error: The wallet was locked before the transaction was built; nothing was sent. "
+                    "Please enter the wallet passphrase with walletpassphrase first.");
+            }
+            spendingkey_ = spendingKey.value();
         } else {
             throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "Invalid from address");
         }
