@@ -172,6 +172,7 @@ BITCOIN_CORE_H = \
   key_io.h \
   keystore.h \
   pqkey.h \
+  pqmultisig_tx.h \
   dbwrapper.h \
   limitedmap.h \
   logging.h \
@@ -185,6 +186,9 @@ BITCOIN_CORE_H = \
   noui.h \
   policy/fees.h \
   policy/policy.h \
+  policy/pqfeatures.h \
+  policy/pqmultisigpolicy.h \
+  policy/pqsharedpolicy.h \
   pow.h \
   prevector.h \
   primitives/block.h \
@@ -203,9 +207,12 @@ BITCOIN_CORE_H = \
   scheduler.h \
   script/atomicswap.h \
   script/interpreter.h \
+  script/pqmultisig.h \
+  script/pqshared.h \
   script/script.h \
   script/script_error.h \
   script/sigcache.h \
+  script/pqsharedsign.h \
   script/sign.h \
   script/standard.h \
   script/ismine.h \
@@ -275,6 +282,8 @@ BITCOIN_CORE_H = \
   wallet/paymentdisclosuredb.h \
   wallet/rpcwallet.h \
   wallet/wallet.h \
+  wallet/pqmultisig.h \
+  wallet/pqmultisigspend.h \
   wallet/walletdb.h \
   warnings.h \
   zmq/zmqabstractnotifier.h \
@@ -317,6 +326,9 @@ libbitcoin_server_a_SOURCES = \
   noui.cpp \
   policy/fees.cpp \
   policy/policy.cpp \
+  policy/pqfeatures.cpp \
+  policy/pqmultisigpolicy.cpp \
+  policy/pqsharedpolicy.cpp \
   pow.cpp \
   rest.cpp \
   rpc/atomicswap.cpp \
@@ -324,6 +336,7 @@ libbitcoin_server_a_SOURCES = \
   rpc/mining.cpp \
   rpc/misc.cpp \
   rpc/net.cpp \
+  rpc/pqmultisig.cpp \
   rpc/rawtransaction.cpp \
   rpc/server.cpp \
   script/sigcache.cpp \
@@ -374,6 +387,9 @@ libbitcoin_wallet_a_SOURCES = \
   wallet/rpcdisclosure.cpp \
   wallet/rpcdump.cpp \
   wallet/rpcwallet.cpp \
+  wallet/pqmultisig.cpp \
+  wallet/pqmultisigspend.cpp \
+  wallet/rpcpqmultisig.cpp \
   wallet/wallet.cpp \
   yellowback/txbuilder.cpp \
   yellowback/wallet.cpp \
@@ -496,6 +512,8 @@ libbitcoin_common_a_SOURCES = \
   consensus/funding.cpp \
   consensus/params.cpp \
   consensus/upgrades.cpp \
+  crypto/pq/bonsai.cpp \
+  crypto/pq/bonsai.h \
   crypto/pq/scheme.cpp \
   crypto/pq/scheme.h \
   crypto/pq/sign.cpp \
@@ -508,6 +526,7 @@ libbitcoin_common_a_SOURCES = \
   keystore.cpp \
   netbase.cpp \
   pqkey.cpp \
+  pqmultisig_tx.cpp \
   primitives/block.cpp \
   primitives/transaction.cpp \
   proof_verifier.cpp \
@@ -515,7 +534,10 @@ libbitcoin_common_a_SOURCES = \
   pubkey.cpp \
   scheduler.cpp \
   script/atomicswap.cpp \
+  script/pqsharedsign.cpp \
   script/interpreter.cpp \
+  script/pqmultisig.cpp \
+  script/pqshared.cpp \
   script/script.cpp \
   script/script_error.cpp \
   script/sign.cpp \
@@ -689,6 +711,7 @@ libzcash_script_la_SOURCES = \
   crypto/sha1.cpp \
   crypto/sha256.cpp \
   crypto/sha512.cpp \
+  crypto/pq/bonsai.cpp \
   crypto/pq/scheme.cpp \
   $(PQ_VERIFY_SOURCES) \
   hash.cpp \
@@ -696,6 +719,8 @@ libzcash_script_la_SOURCES = \
   pubkey.cpp \
   script/zcash_script.cpp \
   script/interpreter.cpp \
+  script/pqmultisig.cpp \
+  script/pqshared.cpp \
   script/script.cpp \
   uint256.cpp \
   utilstrencodings.cpp
