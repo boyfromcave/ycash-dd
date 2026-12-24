@@ -13,8 +13,15 @@
 
 from decimal import Decimal
 
+from test_framework.authproxy import JSONRPCException
 from test_framework.test_framework import BitcoinTestFramework
-from test_framework.util import assert_equal, start_nodes, wait_and_assert_operationid_status
+from test_framework.util import (
+    assert_equal,
+    start_nodes,
+    stop_nodes,
+    wait_and_assert_operationid_status,
+    wait_bitcoinds,
+)
 
 
 class WalletSpentNotifyLag(BitcoinTestFramework):
@@ -76,12 +83,45 @@ class WalletSpentNotifyLag(BitcoinTestFramework):
         wait_and_assert_operationid_status(node, merge['opid'])
         self.sync_all()
 
+    def initial_download(self, node):
+        """
+        A node in initial block download does not wait. Each send needs every output of the one before, so right after
+        its block a send that does not wait sooner or later finds too little; one that waits never does.
+        """
+        assert_equal(node.getblockchaininfo()['initial_block_download_complete'], False)
+        node.generate(30)     # mature coins: z_shieldcoinbase took the others
+        self.sync_all()
+        txid = node.sendtoaddress(node.getnewaddress(), 200)
+        node.generate(1)
+        self.sync_all()
+        for attempt in range(60):
+            others = [{'txid': u['txid'], 'vout': u['vout']} for u in node.listunspent(0)
+                      if u['txid'] != txid or u['amount'] != 200 and attempt == 0]
+            if others:
+                node.lockunspent(False, others)
+            try:
+                txid = node.sendtoaddress(node.getnewaddress(), 150)
+            except JSONRPCException as e:
+                assert attempt > 0
+                assert 'nsufficient funds' in e.error['message'], e.error
+                self.sync_all()
+                node.sendtoaddress(node.getnewaddress(), 150)
+                return
+            node.generate(1)
+            # no sync, as above
+        raise AssertionError('a send in initial block download waits for the wallet')
+
     def run_test(self):
         node = self.nodes[0]
         node.generate(110)
         self.sync_all()
         self.transparent(node)
         self.one_note(node)
+        # A tip is too old with any age: the node stays in initial block download.
+        stop_nodes(self.nodes)
+        wait_bitcoinds()
+        self.nodes = start_nodes(1, self.options.tmpdir, extra_args=[['-maxtipage=-1000000']])
+        self.initial_download(self.nodes[0])
 
 
 if __name__ == '__main__':

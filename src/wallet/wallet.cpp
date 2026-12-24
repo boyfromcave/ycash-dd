@@ -6522,8 +6522,13 @@ void CWallet::ReserveKeyFromKeyPool(int64_t& nIndex, CKeyPool& keypool)
     {
         LOCK(cs_wallet);
 
-        if (!IsLocked())
-            TopUpKeyPool();
+        if (!IsLocked()) {
+            try {
+                TopUpKeyPool();
+            } catch (const std::runtime_error&) {
+                if (!IsLocked()) throw;   // locked during the top-up: use the keys that are there, as a locked wallet does
+            }
+        }
 
         // Get the oldest key
         if(setKeyPool.empty())

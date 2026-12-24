@@ -16,6 +16,7 @@
 #include "policy/policy.h"
 #include "rpc/server.h"
 #include "script/sign.h"
+#include "transaction_builder.h"
 #include "utilmoneystr.h"
 
 extern UniValue signrawtransaction(const UniValue& params, bool fHelp);
@@ -236,6 +237,7 @@ std::pair<CTransaction, UniValue> SignSendRawTransaction(UniValue obj, std::opti
     bool complete = completeValue.get_bool();
     if (!complete) {
         // TODO: #1366 Maybe get "errors" and print array vErrors into a string
+        EnsureWalletIsUnlocked();
         throw JSONRPCError(RPC_WALLET_ENCRYPTION_FAILED, "Failed to sign transaction");
     }
 
@@ -324,6 +326,13 @@ static void CheckPQInputsStillValid(const std::vector<PQBuilderInput>& ins, uint
             throw JSONRPCError(RPC_WALLET_ERROR, "A post-quantum input was spent while this transaction was built; send it again");
         }
     }
+}
+
+CTransaction BuildOrThrow(TransactionBuilder& builder)
+{
+    auto result = builder.Build();
+    if (result.IsError()) EnsureWalletIsUnlocked();   // the transparent inputs are signed last
+    return result.GetTxOrThrow();
 }
 
 void SignPQBuilderInputs(CMutableTransaction& mtx, const std::vector<PQBuilderInput>& ins, int nHeight)

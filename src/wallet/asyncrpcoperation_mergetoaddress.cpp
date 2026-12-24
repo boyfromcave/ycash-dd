@@ -371,7 +371,7 @@ bool AsyncRPCOperation_mergetoaddress::main_impl()
         }
 
         // Build the transaction (Sapling proofs are made here, with no lock held)
-        tx_ = builder_.Build().GetTxOrThrow();
+        tx_ = BuildOrThrow(builder_);
 
         if (!pqInputs.empty()) {
             CMutableTransaction mtx(tx_);

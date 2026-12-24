@@ -14,6 +14,8 @@
 #include <utility>
 #include <vector>
 
+class TransactionBuilder;
+
 /**
  * Sends a given transaction.
  * 
@@ -85,6 +87,9 @@ unsigned int PolicySigOps(const CTransaction& shape, const std::vector<CScript>&
  * anything is proved or signed.
  */
 void EnsurePQShapeStandard(const CTransaction& shape, const std::vector<CScript>& prevScripts, size_t nPQInputs);
+
+/** builder.Build(). Throws RPC_WALLET_UNLOCK_NEEDED when it fails and the wallet is locked, RPC_WALLET_ERROR otherwise. */
+CTransaction BuildOrThrow(TransactionBuilder& builder);
 
 /**
  * Signs the post-quantum inputs of a built transaction under the vault script flags of nHeight (the height the
