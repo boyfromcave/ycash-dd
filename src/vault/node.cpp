@@ -188,7 +188,16 @@ std::optional<std::string> RecheckTemplateScripts(const CTransaction& tx, const 
         VaultParams vp;
         IntentParams ip;
         if (MatchVault(prev.scriptPubKey, vp) == Shape::NONE && MatchIntent(prev.scriptPubKey, ip) == Shape::NONE) continue;
-        if (!txdata) txdata.emplace(tx);
+        if (!txdata) {
+            // With every input's coin, an unknown one as a null output: a template input is never in a shared
+            // signature group.
+            std::vector<CTxOut> allPrevOutputs;
+            for (const CTxIn& in : tx.vin) {
+                const CCoins* c = view.AccessCoins(in.prevout.hash);
+                allPrevOutputs.push_back(c && c->IsAvailable(in.prevout.n) ? c->vout[in.prevout.n] : CTxOut());
+            }
+            txdata.emplace(tx, allPrevOutputs);
+        }
         ScriptError err = SCRIPT_ERR_OK;
         if (!VerifyScript(tx.vin[i].scriptSig, prev.scriptPubKey, flags,
                           SetSigChecker(&tx, i, prev.nValue, false, *txdata, snapshot, height), branch, &err)) {
@@ -205,8 +214,13 @@ std::optional<std::string> RecheckTemplateScripts(const CTransaction& tx, const 
 std::optional<std::string> RecheckPQScripts(const CTransaction& tx, const CCoinsViewCache& view, int height,
                                             const std::shared_ptr<const SetSnapshot>& snapshot, const Consensus::Params& params)
 {
-    if (tx.IsCoinBase() || GetPQSigOpCount(tx, view) == 0) return std::nullopt;
-    PrecomputedTransactionData txdata(tx);
+    if (tx.IsCoinBase()) return std::nullopt;
+    // A shared signature covers every coin: with an unknown one it cannot be checked.
+    if (!view.HaveInputs(tx)) return std::string("a spent coin is unknown");
+    if (GetPQSigOpCount(tx, view) == 0) return std::nullopt;
+    std::vector<CTxOut> allPrevOutputs;
+    for (const CTxIn& in : tx.vin) allPrevOutputs.push_back(view.GetOutputFor(in));
+    PrecomputedTransactionData txdata(tx, allPrevOutputs);
     const unsigned int flags = STANDARD_SCRIPT_VERIFY_FLAGS | GetVaultScriptFlags(height, params);
     const uint32_t branch = CurrentEpochBranchId(height, params);
     for (unsigned int i = 0; i < tx.vin.size(); i++) {

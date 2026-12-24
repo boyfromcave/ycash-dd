@@ -2098,7 +2098,10 @@ bool AcceptToMemoryPool(
 
         // Check against previous transactions
         // This is done last to help prevent CPU exhaustion denial-of-service attacks.
-        PrecomputedTransactionData txdata(tx);
+        // The coin of every input (all are in `view`, HaveInputs above): inputs of one post-quantum address may share a signature.
+        std::vector<CTxOut> spentCoins;
+        for (const CTxIn& txin : tx.vin) spentCoins.push_back(view.GetOutputFor(txin));
+        PrecomputedTransactionData txdata(tx, spentCoins);
         // UPGRADE_VAULT adds CSV and the set opcodes for the next block (plan §15.1).
         const unsigned int vaultFlags = GetVaultScriptFlags(nextBlockHeight, chainparams.GetConsensus());
         // Acts and template rules after AreInputsStandard, the sigop budget, the fee and the
@@ -3520,7 +3523,12 @@ bool ConnectBlock(const CBlock& block, CValidationState& state, CBlockIndex* pin
                                  REJECT_INVALID, "bad-blk-sigops");
         }
 
-        txdata.emplace_back(tx);
+        // Shared post-quantum signatures need the coin of every input (all are in `view`, HaveInputs above). Without an
+        // empty scriptSig no input shares one, and the coins are not read.
+        std::vector<CTxOut> spentCoins;
+        if (!tx.IsCoinBase() && std::any_of(tx.vin.begin(), tx.vin.end(), [](const CTxIn& txin) { return txin.scriptSig.empty(); }))
+            for (const CTxIn& txin : tx.vin) spentCoins.push_back(view.GetOutputFor(txin));
+        txdata.emplace_back(tx, spentCoins);
 
         if (!tx.IsCoinBase())
         {

@@ -666,7 +666,10 @@ CBlockTemplate* CreateNewBlock(const CChainParams& chainparams, const MinerAddre
             // policy here, but we still have to ensure that the block we
             // create only contains transactions that are valid in new blocks.
             CValidationState state;
-            PrecomputedTransactionData txdata(tx);
+            // The coin of every input (HaveInputs above), for shared post-quantum signatures.
+            std::vector<CTxOut> spentCoins;
+            for (const CTxIn& txin : tx.vin) spentCoins.push_back(view.GetOutputFor(txin));
+            PrecomputedTransactionData txdata(tx, spentCoins);
             // UPGRADE_VAULT adds CSV and the set opcodes at nHeight (plan §15.1).
             if (!ContextualCheckInputs(tx, state, view, true, MANDATORY_SCRIPT_VERIFY_FLAGS | GetVaultScriptFlags(nHeight, chainparams.GetConsensus()), true, txdata, chainparams.GetConsensus(), consensusBranchId))
                 continue;
