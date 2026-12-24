@@ -9,6 +9,7 @@
 
 #include "script_error.h"
 #include "primitives/transaction.h"
+#include "script/pqshared.h"
 
 #include <vector>
 #include <stdint.h>
@@ -120,8 +121,12 @@ bool CheckSignatureEncoding(const std::vector<unsigned char> &vchSig, unsigned i
 struct PrecomputedTransactionData
 {
     uint256 hashPrevouts, hashSequence, hashOutputs, hashJoinSplits, hashShieldedSpends, hashShieldedOutputs;
+    /** The groups of shared post-quantum signatures, nothing if `tx` has none (script/pqshared.h). */
+    std::optional<PQSharedData> pqShared;
 
     PrecomputedTransactionData(const CTransaction& tx);
+    /** With the coin of each input, in input order: finds the groups. No caller yet. */
+    PrecomputedTransactionData(const CTransaction& tx, const std::vector<CTxOut>& spent);
 };
 
 enum SigVersion
@@ -205,6 +210,12 @@ public:
         return false;
     }
 
+    // The input's role in a shared post-quantum signature (script/pqshared.h).
+    virtual PQShareRole PQShare() const
+    {
+        return PQShareRole::NONE;
+    }
+
     virtual ~BaseSignatureChecker() {}
 };
 
@@ -229,6 +240,7 @@ public:
     bool CheckLockTime(const CScriptNum& nLockTime) const;
     bool CheckSequence(const CScriptNum& nSequence) const;
     bool CheckPQSig(uint8_t scheme, const std::vector<unsigned char>& vchSig, const std::vector<unsigned char>& vchPubKey, const CScript& scriptCode, uint32_t consensusBranchId) const;
+    PQShareRole PQShare() const;
 };
 
 class MutableTransactionSignatureChecker : public TransactionSignatureChecker

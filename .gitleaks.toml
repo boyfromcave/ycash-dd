@@ -1,0 +1,9 @@
+# gitleaks configuration (the `gitleaks` job of .github/workflows/secops.yml; SECURITY-CI.md): the default
+# rules, plus one path. Single accepted findings stay in .gitleaksignore, each under a reason.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Post-quantum test vectors (src/test/data/pq_*_vectors.json): fixed test keys, signatures and hashes that both node lines must reproduce byte for byte; never keys of a live network."
+targetRules = ["generic-api-key"]
+paths = ['''^src/test/data/pq_[^/]+_vectors\.json$''']

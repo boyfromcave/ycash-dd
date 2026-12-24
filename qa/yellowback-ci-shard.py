@@ -94,6 +94,16 @@ WEIGHTS = {
     "pqready_mining_key":       40,
     "pq_features_peer_minimum":  90,
     "pqready_mining_live":      240,
+    # Not written yet (6.25.0-beta7): the package that writes one replaces its number with a measurement.
+    "pq_shared_blocks":             1,
+    "pq_shared_relay":              1,
+    "signrawtransaction_pq_shared": 1,
+    "wallet_pq_shared":             1,
+    "yellowback_pq_shared":         1,
+    "pq_multisig_policy":           1,
+    "pq_multisig_wallet":           1,
+    "pq_multisig_sign":             1,
+    "pq_index_forms":               1,
     "yugen_refuse": 30,                 # measured (2026-11-25): two short node starts, no chain
     "zmq_concurrent_test": 100,         # 45 s stress + the window build (2026-10-11, M-series laptop)
     # Not measured yet: DEFAULT written out (2026-11-11), so the split is unchanged and the audit's

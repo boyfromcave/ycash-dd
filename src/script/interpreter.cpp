@@ -13,6 +13,7 @@
 #include "crypto/sha1.h"
 #include "crypto/sha256.h"
 #include "pubkey.h"
+#include "script/pqmultisig.h"
 #include "script/script.h"
 #include "uint256.h"
 
@@ -283,7 +284,7 @@ bool EvalScript(
         return set_error(serror, SCRIPT_ERR_SCRIPT_SIZE);
     int nOpCount = 0;
     int nSetSigCount = 0; // OP_CHECKSETSIG executions, at most one (plan §15.2)
-    int nPQSigCount = 0;  // OP_CHECKPQSIG executions, at most one (quantum spec R-B1)
+    int nPQSigCount = 0;  // OP_CHECKPQSIG and OP_CHECKPQMULTISIG executions, at most one (quantum spec R-B1)
     bool fRequireMinimal = (flags & SCRIPT_VERIFY_MINIMALDATA) != 0;
 
     try
@@ -1142,8 +1143,9 @@ bool EvalScript(
                     }
 
                     // 5. The hashtype is the signature's last byte; under STRICTENC it must be defined, as
-                    // for OP_CHECKSIG (the DER and LOW_S checks are ECDSA's and do not apply).
-                    if ((flags & SCRIPT_VERIFY_STRICTENC) != 0 && !IsDefinedHashtypeSignature(vchSig))
+                    // for OP_CHECKSIG (the DER and LOW_S checks are ECDSA's and do not apply). A leader's byte is
+                    // SIGHASH_PQ_SHARED, which CheckPQSig requires.
+                    if ((flags & SCRIPT_VERIFY_STRICTENC) != 0 && checker.PQShare() != PQShareRole::LEADER && !IsDefinedHashtypeSignature(vchSig))
                         return set_error(serror, SCRIPT_ERR_SIG_HASHTYPE);
 
                     // 6, 7. A key that does not hash to keyHash, or a signature that does not verify
@@ -1156,6 +1158,17 @@ bool EvalScript(
                     while (i-- > 1)
                         popstack(stack);
                     stack.push_back(fSuccess ? vchTrue : vchFalse);
+                }
+                break;
+
+                case OP_CHECKPQMULTISIG:
+                {
+                    if (!(flags & SCRIPT_VERIFY_PQ) || !PQMultisigBuilt())
+                        return set_error(serror, SCRIPT_ERR_BAD_OPCODE);
+                    if (++nPQSigCount > 1)
+                        return set_error(serror, SCRIPT_ERR_PQ_COUNT);
+                    if (!EvalPQMultisig(stack, script, flags, checker, consensusBranchId, serror))
+                        return false; // serror is set
                 }
                 break;
 
@@ -1357,6 +1370,12 @@ PrecomputedTransactionData::PrecomputedTransactionData(const CTransaction& txTo)
     hashShieldedOutputs = GetShieldedOutputsHash(txTo);
 }
 
+PrecomputedTransactionData::PrecomputedTransactionData(const CTransaction& txTo, const std::vector<CTxOut>& spent)
+    : PrecomputedTransactionData(txTo)
+{
+    pqShared = ComputePQShared(txTo, spent);
+}
+
 SigVersion SignatureHashVersion(const CTransaction& txTo)
 {
     if (txTo.fOverwintered) {
@@ -1540,12 +1559,24 @@ bool TransactionSignatureChecker::CheckPQSig(
 
     uint256 sighash;
     try {
-        sighash = SignatureHash(scriptCode, *txTo, nIn, nHashType, amount, consensusBranchId, this->txdata);
+        // A leader signs the group's message, marked SIGHASH_PQ_SHARED. No other byte verifies.
+        if (PQShare() == PQShareRole::LEADER) {
+            if (nHashType != SIGHASH_PQ_SHARED) return false;
+            sighash = PQSharedDigest(*txTo, *this->txdata, scriptCode, consensusBranchId);
+        } else {
+            sighash = SignatureHash(scriptCode, *txTo, nIn, nHashType, amount, consensusBranchId, this->txdata);
+        }
     } catch (logic_error ex) {
         return false;
     }
 
     return VerifyPQSignature(scheme, vchSig, vchPubKey, sighash);
+}
+
+PQShareRole TransactionSignatureChecker::PQShare() const
+{
+    if (!txdata || !txdata->pqShared || nIn >= txdata->pqShared->roles.size()) return PQShareRole::NONE;
+    return txdata->pqShared->roles[nIn];
 }
 
 bool TransactionSignatureChecker::VerifyPQSignature(
@@ -1650,6 +1681,12 @@ bool VerifyScript(
     ScriptError* serror)
 {
     set_error(serror, SCRIPT_ERR_UNKNOWN_ERROR);
+
+    switch (PQSharedPrecheck(scriptSig, scriptPubKey, flags, checker.PQShare(), serror)) {
+    case PQPrecheck::CONTINUE: break;
+    case PQPrecheck::ACCEPT: return set_success(serror);
+    case PQPrecheck::REFUSE: return false; // serror is set
+    }
 
     if ((flags & SCRIPT_VERIFY_SIGPUSHONLY) != 0 && !scriptSig.IsPushOnly()) {
         return set_error(serror, SCRIPT_ERR_SIG_PUSHONLY);

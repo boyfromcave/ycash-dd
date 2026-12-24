@@ -6,6 +6,8 @@
 #ifndef BITCOIN_RPC_REGISTER_H
 #define BITCOIN_RPC_REGISTER_H
 
+#include <stdint.h>
+
 /** These are in one header file to avoid creating tons of single-function
  * headers for everything under src/rpc/ */
 class CRPCTable;
@@ -28,6 +30,10 @@ void RegisterYellowbackRPCCommands(CRPCTable &tableRPC);
 void RegisterYellowbackWalletRPCCommands(CRPCTable &tableRPC);
 /** Register the vault primitive's set_* / vault_* RPC commands (docs/vault-rpc.md) */
 void RegisterVaultRPCCommands(CRPCTable &tableRPC);
+/** Register the Falcon multisig RPCs (pqmultisig_*) that need no wallet */
+void RegisterPQMultisigRPCCommands(CRPCTable &tableRPC);
+/** Register the Falcon multisig RPCs that need the wallet (ENABLE_WALLET). Not called yet */
+void RegisterPQMultisigWalletRPCCommands(CRPCTable &tableRPC);
 /** Initialize atomic swap database */
 void InitAtomicSwapDatabase();
 /** Shutdown atomic swap database */
@@ -50,6 +56,7 @@ static inline void RegisterAllCoreRPCCommands(CRPCTable &tableRPC)
     RegisterAtomicSwapRPCCommands(tableRPC);
     RegisterYellowbackRPCCommands(tableRPC);
     RegisterVaultRPCCommands(tableRPC);
+    RegisterPQMultisigRPCCommands(tableRPC);
 }
 
 #endif // BITCOIN_RPC_REGISTER_H

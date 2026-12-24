@@ -50,6 +50,7 @@ JSON_TEST_FILES = \
   test/data/yellowback_attest_vectors.json \
   test/data/yellowback_tag_vectors.json \
   test/data/vault_vectors.json \
+  test/data/pq_bonsai_vectors.json \
   test/data/pq_acvp_slhdsa.json \
   test/data/pq_falcon_kat.json \
   test/data/pq_vectors.json \
@@ -107,6 +108,14 @@ BITCOIN_TESTS =\
   test/rpc_tests.cpp \
   test/sanity_tests.cpp \
   test/pq_features_tests.cpp \
+  test/pq_bonsai_tests.cpp \
+  test/pq_combined_tests.cpp \
+  test/pq_multisig_container_tests.cpp \
+  test/pq_multisig_policy_tests.cpp \
+  test/pq_multisig_tests.cpp \
+  test/pq_shared_policy_tests.cpp \
+  test/pq_shared_sign_tests.cpp \
+  test/pq_shared_tests.cpp \
   test/scheduler_tests.cpp \
   test/script_P2SH_tests.cpp \
   test/script_P2PKH_tests.cpp \
@@ -185,6 +194,30 @@ test_test_bitcoin_LDADD += $(ZMQ_LIBS)
 endif
 
 nodist_test_test_bitcoin_SOURCES = $(GENERATED_TEST_FILES)
+
+# The hooks of shared signatures, Falcon multisig and Bonsai with every feature switched on: test/pq_hooks_forced.cpp
+# comes before the libraries, so the features' own object files are not linked. LIBZCASH_SCRIPT has copies: not here.
+TESTS += test/test_pq_hooks
+noinst_PROGRAMS += test/test_pq_hooks
+test_test_pq_hooks_SOURCES = \
+  test/pq_hooks_forced.cpp \
+  test/pq_hooks_forced.h \
+  test/pq_hooks_tests.cpp \
+  test/test_bitcoin.cpp \
+  test/test_bitcoin.h
+test_test_pq_hooks_CPPFLAGS = $(test_test_bitcoin_CPPFLAGS)
+test_test_pq_hooks_CXXFLAGS = $(test_test_bitcoin_CXXFLAGS)
+test_test_pq_hooks_LDFLAGS = $(test_test_bitcoin_LDFLAGS)
+test_test_pq_hooks_LDADD =
+if ENABLE_WALLET
+test_test_pq_hooks_LDADD += $(LIBBITCOIN_WALLET)
+endif
+test_test_pq_hooks_LDADD += $(LIBBITCOIN_SERVER) $(LIBBITCOIN_CLI) $(LIBBITCOIN_COMMON) $(LIBBITCOIN_UTIL) $(LIBBITCOIN_CRYPTO) $(LIBUNIVALUE) \
+  $(LIBLEVELDB) $(LIBLEVELDB_SSE42) $(LIBMEMENV) $(BOOST_LIBS) $(BOOST_UNIT_TEST_FRAMEWORK_LIB) $(LIBSECP256K1) $(EVENT_LIBS) $(EVENT_PTHREADS_LIBS) \
+  $(BDB_LIBS) $(LIBRUSTZCASH) $(LIBZCASH) $(LIBZCASH_LIBS)
+if ENABLE_ZMQ
+test_test_pq_hooks_LDADD += $(ZMQ_LIBS)
+endif
 
 $(BITCOIN_TESTS): $(GENERATED_TEST_FILES)
 

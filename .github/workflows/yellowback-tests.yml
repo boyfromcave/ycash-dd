@@ -107,7 +107,7 @@ env:
   # chain-preservation claim is tested here without a second binary (pqready_same_height's PQREADY_BASE_YCASHD run).
   # pqready_coinbase, pqready_coinbase_tag, pqready_mining_key, pqready_coinbase_scheme, pqready_coinbase_heights and
   # pqready_mining_live joined with the PQREADY coinbase rule (doc/pqready.md, "The coinbase rule"), as on ycash6.
-  YELLOWBACK_SCRIPTS: yellowback_index yellowback_upgrade yellowback_mining yellowback_lifecycle yellowback_claim yellowback_activation_reorg yellowback_reorg_restart yellowback_redeem_boundary yellowback_fees yellowback_fees_reaccept yellowback_interm yellowback_cancel_limit yellowback_pq yellowback_pq_dayone yellowback_tag_v2 yellowback_tag_v2_falcon yellowback_void_mint yellowback_mint_armed yellowback_pricefeed yellowback_wallet_restore yellowback_sapling yellowback_stock_node yellowback_rpc_contract yellowback_hardening yellowback_attest yellowback_attest_wallet yellowback_attest_bond yellowback_attest_evict yellowback_attest_rejoin yellowback_attest_live yellowback_quote yellowback_stratum yellowback_chainviz yellowback_wallet_lifecycle yellowback_framework_smoke vault_upgrade vault_activation_restart stopatheight ycash_ydf_default ycash_bootstrap testnet_ceremony vault_rpc vault_rpc_contract vault_refee vault_primitive vault_slashing vault_bridge vault_pq vault_pq_wallet vault_pq_wallet_restore vault_pq_reorg vault_undo_prune vault_policy vault_dos vault_pq_relay vault_lock_from wallet_pq_address wallet_balance_by_type wallet_getnewaddress_type wallet_yed_held_guard wallet_yed_output_guard lightwalletd_only yellowback_lightwalletd z_validateaddress_nowallet wallet_address_matrix wallet_pq_fee_cap wallet_yed_ecc_token wallet_beta2_followups wallet_beta2_followups2 getrawtransaction_insight_pq ycash_ydf_mandate_end wallet_gettransaction_fee value_pools_by_type getcoinbasetemplatefor wallet_pq_coinbase_spend wallet_pq_sendmany_lock wallet_pq_shieldcoinbase yugen_refuse pqready_same_height pqready_then_vault pqready_vault_reorg pqready_presplit_chain pqready_coinbase pqready_coinbase_tag pqready_mining_key pqready_coinbase_scheme pqready_coinbase_heights pqready_mining_live pq_features_peer_minimum
+  YELLOWBACK_SCRIPTS: yellowback_index yellowback_upgrade yellowback_mining yellowback_lifecycle yellowback_claim yellowback_activation_reorg yellowback_reorg_restart yellowback_redeem_boundary yellowback_fees yellowback_fees_reaccept yellowback_interm yellowback_cancel_limit yellowback_pq yellowback_pq_dayone yellowback_tag_v2 yellowback_tag_v2_falcon yellowback_void_mint yellowback_mint_armed yellowback_pricefeed yellowback_wallet_restore yellowback_sapling yellowback_stock_node yellowback_rpc_contract yellowback_hardening yellowback_attest yellowback_attest_wallet yellowback_attest_bond yellowback_attest_evict yellowback_attest_rejoin yellowback_attest_live yellowback_quote yellowback_stratum yellowback_chainviz yellowback_wallet_lifecycle yellowback_framework_smoke vault_upgrade vault_activation_restart stopatheight ycash_ydf_default ycash_bootstrap testnet_ceremony vault_rpc vault_rpc_contract vault_refee vault_primitive vault_slashing vault_bridge vault_pq vault_pq_wallet vault_pq_wallet_restore vault_pq_reorg vault_undo_prune vault_policy vault_dos vault_pq_relay vault_lock_from wallet_pq_address wallet_balance_by_type wallet_getnewaddress_type wallet_yed_held_guard wallet_yed_output_guard lightwalletd_only yellowback_lightwalletd z_validateaddress_nowallet wallet_address_matrix wallet_pq_fee_cap wallet_yed_ecc_token wallet_beta2_followups wallet_beta2_followups2 getrawtransaction_insight_pq ycash_ydf_mandate_end wallet_gettransaction_fee value_pools_by_type getcoinbasetemplatefor wallet_pq_coinbase_spend wallet_pq_sendmany_lock wallet_pq_shieldcoinbase yugen_refuse pqready_same_height pqready_then_vault pqready_vault_reorg pqready_presplit_chain pqready_coinbase pqready_coinbase_tag pqready_mining_key pqready_coinbase_scheme pqready_coinbase_heights pqready_mining_live pq_features_peer_minimum pq_shared_blocks pq_shared_relay signrawtransaction_pq_shared wallet_pq_shared yellowback_pq_shared pq_multisig_policy pq_multisig_wallet pq_multisig_sign pq_index_forms
   # The PQREADY scripts that take a flag: rpc-tests.py registers `<script>.py <flag>` as one entry and matches a
   # bare name to the plain entry only, so each is its own variable, always passed quoted. The last functional
   # shard runs both.
@@ -181,7 +181,9 @@ env:
   # e5a9feb (yellowback#91's merge into upgrade/pqready) adds the generator's pqready line (rpcversion 14: the PQREADY
   # coinbase rule, docs/plans/pqready/rpc-contract-delta.md section 4.17; no yed_* shape change). This line goes from
   # 11 to 14 directly: 12 and 13 are the Yugen line's steps, which it never takes.
-  WORKSPACE_COMMIT: e5a9febfb62f3c3bb63271b2f2a9bad058dcfc85
+  # 69c9f49 (yellowback#109) adds the generator's beta7 line (rpcversion 15: getblockchaininfo.pqfeatures, section 4.18
+  # of the same file; no yed_* shape change).
+  WORKSPACE_COMMIT: 69c9f49f4e8de5a36d48f65de0376e8f1a69afb8
   # The other node line, for the audit's byte-identity check of the golden vectors (same branch name).
   OTHER_LINE_REPO: boyfromcave/ycash6
   # The cargo-audit / cargo-deny releases the agent job installs (audit I-7); bump by PR.
@@ -295,22 +297,22 @@ jobs:
           ./autogen.sh
           CONFIG_SITE="$PWD/depends/$host/share/config.site" ./configure
           grep -n 'ccache' config.log | head -5 || true   # informational: configure found depends' ccache
-      - name: Build ycashd, ycash-cli, test_bitcoin
-        # The three binaries every later job uses; the nightly job builds everything (make check).
+      - name: Build ycashd, ycash-cli, test_bitcoin, test_pq_hooks
+        # The four binaries every later job uses; the nightly job builds everything (make check).
         run: |
           ccache=$(ls depends/x86_64-pc-linux-gnu/native/bin/ccache)
           "$ccache" -z
-          make -C src -j"$(nproc)" ycashd ycash-cli test/test_bitcoin
+          make -C src -j"$(nproc)" ycashd ycash-cli test/test_bitcoin test/test_pq_hooks
           "$ccache" -s
       - name: Package the build (one artifact for every test job)
         # A tar, so the executable bits survive (upload-artifact zips without modes). tests_config.ini
         # is configure's output that rpc-tests.py reads; its paths are this workspace's, which every
         # GitHub-hosted job shares.
         run: |
-          for b in src/ycashd src/ycash-cli src/test/test_bitcoin; do
+          for b in src/ycashd src/ycash-cli src/test/test_bitcoin src/test/test_pq_hooks; do
             head -c4 "$b" | od -An -c | grep -q 'E   L   F' || { echo "$b is not an ELF executable (a libtool wrapper?)"; exit 1; }
           done
-          tar -cf node-bin.tar src/ycashd src/ycash-cli src/test/test_bitcoin qa/pull-tester/tests_config.ini
+          tar -cf node-bin.tar src/ycashd src/ycash-cli src/test/test_bitcoin src/test/test_pq_hooks qa/pull-tester/tests_config.ini
           ls -l node-bin.tar
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
@@ -424,7 +426,7 @@ jobs:
       - name: Unit tests (the whole test_bitcoin, P5)
         # Not only yellowback_* and vault_*: the hooks sit in files that miner_tests, main_tests,
         # mempool_tests, script_tests and rpc_tests cover.
-        run: src/test/test_bitcoin --log_level=test_suite
+        run: src/test/test_bitcoin --log_level=test_suite && src/test/test_pq_hooks --log_level=test_suite
 
   functional:
     needs: [build, sidecars]
