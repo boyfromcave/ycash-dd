@@ -122,8 +122,8 @@ enforces step 2. The span between the two is the grace period.
 **A coinbase-eligible post-quantum script** (`IsPQCoinbaseScript`, `src/main.cpp`) is one of a short
 explicit list of shapes. The list has one entry, `TX_PQPKH`: exactly 35 bytes,
 `0x20 <keyHash:32> OP_n OP_CHECKPQSIG`, where `n` is a scheme the registry knows
-(`pq::IsKnownScheme`, `src/crypto/pq/scheme.h`). The predicate asks the registry, so a scheme
-registered later qualifies with no change to the predicate; a new shape is added to the list by the
+(`pq::IsKnownScheme`, `src/crypto/pq/scheme.h`). The predicate also takes the height, for Bonsai (scheme 3) on the
+other node lines; here scheme 3 is never eligible. A new shape is added to the list by the
 upgrade that brings it (the scheme byte is `OP_1..OP_16`, so a scheme number above 16 would be a new
 shape too). The shape is known in three places: this predicate, `Solver` (`TX_PQPKH`,
 `src/script/standard.cpp`) and the value-pool classifier (`src/valuepools.cpp`), the last two with
