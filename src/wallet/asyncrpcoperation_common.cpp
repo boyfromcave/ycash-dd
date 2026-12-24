@@ -16,16 +16,24 @@
 #include "policy/policy.h"
 #include "rpc/server.h"
 #include "script/sign.h"
-#include "transaction_builder.h"
 #include "utilmoneystr.h"
 
 extern UniValue signrawtransaction(const UniValue& params, bool fHelp);
+
+static thread_local bool fCommitBegan = false;
+const std::string LOCKED_BEFORE_COMMIT = "Error: The wallet was locked before the transaction was sent; nothing was sent. "
+                                         "Please enter the wallet passphrase with walletpassphrase first.";
+
+void SendBegins() { fCommitBegan = false; }
+void CommitBegins() { fCommitBegan = true; }
+bool LockedBeforeCommit() { return !fCommitBegan && pwalletMain->IsLocked(); }
 
 UniValue SendTransaction(CTransaction& tx, std::optional<std::reference_wrapper<CReserveKey>> reservekey, bool testmode) {
     UniValue o(UniValue::VOBJ);
     // Send the transaction
     if (!testmode) {
         CWalletTx wtx(pwalletMain, tx);
+        CommitBegins();
         if (!pwalletMain->CommitTransaction(wtx, reservekey)) {
             // More details in debug.log
             throw JSONRPCError(RPC_WALLET_ERROR, "SendTransaction: CommitTransaction failed");
@@ -237,7 +245,6 @@ std::pair<CTransaction, UniValue> SignSendRawTransaction(UniValue obj, std::opti
     bool complete = completeValue.get_bool();
     if (!complete) {
         // TODO: #1366 Maybe get "errors" and print array vErrors into a string
-        EnsureWalletIsUnlocked();
         throw JSONRPCError(RPC_WALLET_ENCRYPTION_FAILED, "Failed to sign transaction");
     }
 
@@ -326,13 +333,6 @@ static void CheckPQInputsStillValid(const std::vector<PQBuilderInput>& ins, uint
             throw JSONRPCError(RPC_WALLET_ERROR, "A post-quantum input was spent while this transaction was built; send it again");
         }
     }
-}
-
-CTransaction BuildOrThrow(TransactionBuilder& builder)
-{
-    auto result = builder.Build();
-    if (result.IsError()) EnsureWalletIsUnlocked();   // the transparent inputs are signed last
-    return result.GetTxOrThrow();
 }
 
 void SignPQBuilderInputs(CMutableTransaction& mtx, const std::vector<PQBuilderInput>& ins, int nHeight)

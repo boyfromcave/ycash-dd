@@ -141,6 +141,7 @@ void AsyncRPCOperation_mergetoaddress::main()
 
     set_state(OperationStatus::EXECUTING);
     start_execution_clock();
+    SendBegins();
 
     bool success = false;
 
@@ -167,6 +168,10 @@ void AsyncRPCOperation_mergetoaddress::main()
     } catch (...) {
         set_error_code(-2);
         set_error_message("unknown error");
+    }
+    if (!success && LockedBeforeCommit()) {
+        set_error_code(RPC_WALLET_UNLOCK_NEEDED);
+        set_error_message(LOCKED_BEFORE_COMMIT);
     }
 
 #ifdef ENABLE_MINING
@@ -371,7 +376,7 @@ bool AsyncRPCOperation_mergetoaddress::main_impl()
         }
 
         // Build the transaction (Sapling proofs are made here, with no lock held)
-        tx_ = BuildOrThrow(builder_);
+        tx_ = builder_.Build().GetTxOrThrow();
 
         if (!pqInputs.empty()) {
             CMutableTransaction mtx(tx_);

@@ -14,7 +14,17 @@
 #include <utility>
 #include <vector>
 
-class TransactionBuilder;
+/**
+ * The unlock error of a send operation, in one place for every step. The wallet can lock at any moment (the timer of
+ * walletpassphrase takes no cs_wallet), and each step that reads a key has its own error then. main() calls SendBegins(),
+ * and when the operation failed, LockedBeforeCommit(): the wallet is locked now and nothing was committed or handed to a
+ * bundler, so the error is RPC_WALLET_UNLOCK_NEEDED. After CommitBegins() the payment may be out: the operation keeps its
+ * own error, so that nobody is told to send again. The state is the thread's; an operation runs on one thread.
+ */
+void SendBegins();
+void CommitBegins();
+bool LockedBeforeCommit();
+extern const std::string LOCKED_BEFORE_COMMIT;   // the message
 
 /**
  * Sends a given transaction.
@@ -87,9 +97,6 @@ unsigned int PolicySigOps(const CTransaction& shape, const std::vector<CScript>&
  * anything is proved or signed.
  */
 void EnsurePQShapeStandard(const CTransaction& shape, const std::vector<CScript>& prevScripts, size_t nPQInputs);
-
-/** builder.Build(). Throws RPC_WALLET_UNLOCK_NEEDED when it fails and the wallet is locked, RPC_WALLET_ERROR otherwise. */
-CTransaction BuildOrThrow(TransactionBuilder& builder);
 
 /**
  * Signs the post-quantum inputs of a built transaction under the vault script flags of nHeight (the height the

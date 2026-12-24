@@ -154,6 +154,7 @@ void AsyncRPCOperation_sendmany::main() {
 
     set_state(OperationStatus::EXECUTING);
     start_execution_clock();
+    SendBegins();
 
     bool success = false;
 
@@ -180,6 +181,10 @@ void AsyncRPCOperation_sendmany::main() {
     } catch (...) {
         set_error_code(-2);
         set_error_message("unknown error");
+    }
+    if (!success && LockedBeforeCommit()) {
+        set_error_code(RPC_WALLET_UNLOCK_NEEDED);
+        set_error_message(LOCKED_BEFORE_COMMIT);
     }
     // After the broadcast, or on any failure (every exception main_impl() throws is caught above).
     unlock_pq_inputs();
@@ -477,7 +482,7 @@ bool AsyncRPCOperation_sendmany::main_impl() {
         }
 
         // Build the transaction (Sapling proofs are made here, with no lock held)
-        tx_ = BuildOrThrow(builder_);
+        tx_ = builder_.Build().GetTxOrThrow();
 
         if (!pq_inputs_.empty()) {
             // The post-quantum inputs, signed under the vault flags of the builder's height (beta2 D-2).

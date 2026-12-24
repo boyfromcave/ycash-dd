@@ -19,6 +19,7 @@
 #include "validationinterface.h"
 #include "wallet/asyncrpcoperation_mergetoaddress.h"
 #include "wallet/asyncrpcoperation_sendmany.h"
+#include "wallet/asyncrpcoperation_shieldcoinbase.h"
 #include "wallet/db.h"
 #include "wallet/wallet.h"
 #include "wallet/walletdb.h"
@@ -30,6 +31,7 @@
 #include <future>
 #include <mutex>
 
+#include <boost/signals2/connection.hpp>
 #include <boost/test/unit_test.hpp>
 #include <boost/thread.hpp>
 
@@ -96,11 +98,14 @@ public:
 class LocksAtRead : public CWallet
 {
 public:
-    enum Read { NONE, TRANSPARENT, SAPLING, SPROUT, NEW_KEY };
+    enum Read { NONE, TRANSPARENT, SAPLING, SPROUT, NEW_KEY, PQ };
     mutable std::atomic<Read> lockAt{NONE};
+    mutable std::atomic<int> nSkip{0};   // reads of that kind that come first
     using CWallet::CWallet;
     void Step(Read read) const
     {
+        if (lockAt != read || nSkip-- > 0) return;
+        nSkip = 0;
         Read expected = read;
         if (lockAt.compare_exchange_strong(expected, NONE)) const_cast<LocksAtRead*>(this)->Lock();
     }
@@ -108,6 +113,11 @@ public:
     {
         Step(TRANSPARENT);
         return CWallet::GetKey(id, keyOut);
+    }
+    bool GetPQKey(const CPQKeyID& id, CPQKey& keyOut) const override
+    {
+        Step(PQ);
+        return CWallet::GetPQKey(id, keyOut);
     }
     bool GetSaplingSpendingKey(const libzcash::SaplingExtendedFullViewingKey& extfvk,
                                libzcash::SaplingExtendedSpendingKey& skOut) const override
@@ -174,13 +184,13 @@ struct HeldNotifierSetup : public TestChain100Setup
         fs::current_path(cwd);
     }
 
-    /** A coin of key, confirmed 52 times in the wallet's view. */
-    COutPoint AddCoin(CAmount value)
+    /** A coin of key or of script, confirmed 52 times in the wallet's view. */
+    COutPoint AddCoin(CAmount value, const CScript& script = CScript())
     {
         LOCK2(cs_main, pwalletMain->cs_wallet);
         CMutableTransaction mtx;
         mtx.vin.push_back(CTxIn(COutPoint(GetRandHash(), 0)));
-        mtx.vout.push_back(CTxOut(value, GetScriptForDestination(key)));
+        mtx.vout.push_back(CTxOut(value, script.empty() ? GetScriptForDestination(key) : script));
         return COutPoint(AddConfirmed(CWalletTx(pwalletMain, CTransaction(mtx))), 0);
     }
 
@@ -261,6 +271,13 @@ bool LockWalletUnderBothLocks()
         return false;
     }).get();
 }
+
+/** The wallet locks while a transaction is committed. */
+struct LocksInCommit
+{
+    boost::signals2::scoped_connection connection{pwalletMain->NotifyTransactionChanged.connect(
+        [](CWallet* w, const uint256&, ChangeType) { w->Lock(); })};
+};
 
 /** The code of the error the step ends with, or 0. */
 int ErrorCode(const std::function<void()>& step)
@@ -526,7 +543,7 @@ BOOST_AUTO_TEST_CASE(a_send_that_cannot_sign_asks_for_the_passphrase)
 {
     hold.Release();
     BOOST_REQUIRE(WaitForWalletNotified(60000));
-    AddCoin(2 * COIN);
+    COutPoint coin = AddCoin(2 * COIN);
     UniValue amounts(UniValue::VOBJ);
     amounts.pushKV(taddr, Num("1"));
     const auto transactions = [] {
@@ -534,6 +551,18 @@ BOOST_AUTO_TEST_CASE(a_send_that_cannot_sign_asks_for_the_passphrase)
         return pwalletMain->mapWallet.size();
     };
     const size_t before = transactions();
+    // An unlocked wallet keeps the error of the step: its only coin is reserved.
+    BOOST_REQUIRE(Unlock());
+    {
+        LOCK(pwalletMain->cs_wallet);
+        pwalletMain->LockCoin(coin);
+    }
+    BOOST_CHECK_EQUAL(ErrorCode([&] { tableRPC["sendtoaddress"]->actor(Arr({taddr, Num("1")}), false); }), RPC_WALLET_ERROR);
+    BOOST_CHECK_EQUAL(ErrorCode([&] { tableRPC["sendmany"]->actor(Arr({"", amounts}), false); }), RPC_WALLET_INSUFFICIENT_FUNDS);
+    {
+        LOCK(pwalletMain->cs_wallet);
+        pwalletMain->UnlockCoin(coin);
+    }
     // At the signature, then at the top-up of the key pool for the change key
     for (const LocksAtRead::Read read : {LocksAtRead::TRANSPARENT, LocksAtRead::NEW_KEY}) {
         if (read == LocksAtRead::NEW_KEY) mapArgs["-keypool"] = strprintf("%d", GetArg("-keypool", DEFAULT_KEYPOOL_SIZE) + 5);
@@ -598,6 +627,105 @@ BOOST_AUTO_TEST_CASE(a_failed_merge_leaves_nothing_locked)
     }
     UpdateNetworkUpgradeParameters(Consensus::UPGRADE_OVERWINTER, Consensus::NetworkUpgrade::NO_ACTIVATION_HEIGHT);
     UpdateNetworkUpgradeParameters(Consensus::UPGRADE_SAPLING, Consensus::NetworkUpgrade::NO_ACTIVATION_HEIGHT);
+}
+
+/**
+ * The operations of z_sendmany, z_mergetoaddress and z_shieldcoinbase end with the unlock error wherever the wallet locks
+ * before the commit, and with their own error once the commit began.
+ */
+BOOST_AUTO_TEST_CASE(an_operation_reports_the_lock_until_it_commits)
+{
+    hold.Release();
+    BOOST_REQUIRE(WaitForWalletNotified(60000));
+    {
+        LOCK(cs_main);
+        for (const auto upgrade : {Consensus::UPGRADE_OVERWINTER, Consensus::UPGRADE_SAPLING, Consensus::UPGRADE_PQREADY})
+            UpdateNetworkUpgradeParameters(upgrade, chainActive.Height() + 1);
+    }
+    pwalletMain->SetBroadcastTransactions(true);
+    BOOST_REQUIRE(Unlock());
+    CPQKeyID pq;
+    std::string pqaddr, zaddr;
+    {
+        LOCK2(cs_main, pwalletMain->cs_wallet);
+        if (!pwalletMain->HaveHDSeed()) pwalletMain->GenerateNewSeed();
+        BOOST_REQUIRE(pwalletMain->GetNewPQKey(1, pq));
+        pqaddr = KeyIO(Params()).EncodeDestination(pq);
+        zaddr = KeyIO(Params()).EncodePaymentAddress(pwalletMain->GenerateNewSaplingZKey());
+    }
+    typedef std::function<std::shared_ptr<AsyncRPCOperation>()> Make;
+    const auto builder = [] { return TransactionBuilder(Params().GetConsensus(), 102, pwalletMain); };
+    const auto contextual = [] { return CreateNewContextualCMutableTransaction(Params().GetConsensus(), 102); };
+    const Make sendmany = [&] {
+        AddCoin(2 * COIN);
+        return std::make_shared<AsyncRPCOperation_sendmany>(builder(), contextual(), taddr,
+            std::vector<SendManyRecipient>{SendManyRecipient(taddr, COIN, "")}, std::vector<SendManyRecipient>(), 1);
+    };
+    const auto mergeOf = [&](const std::vector<COutPoint>& coins, const CScript& script) {
+        std::vector<MergeToAddressInputUTXO> inputs;
+        for (const COutPoint& c : coins) inputs.emplace_back(c, COIN, script);
+        return std::make_shared<AsyncRPCOperation_mergetoaddress>(builder(), contextual(), inputs,
+            std::vector<MergeToAddressInputSproutNote>(), std::vector<MergeToAddressInputSaplingNote>(), MergeToAddressRecipient(taddr, ""));
+    };
+    const Make merge = [&] { return mergeOf({AddCoin(COIN)}, GetScriptForDestination(key)); };
+    const Make shield = [&] {
+        const COutPoint coin = AddCoin(COIN);
+        return std::make_shared<AsyncRPCOperation_shieldcoinbase>(builder(), contextual(),
+            std::vector<ShieldCoinbaseUTXO>{{coin.hash, (int)coin.n, GetScriptForDestination(key), COIN}}, zaddr);
+    };
+    const Make sendmanyPQ = [&] {
+        for (int i = 0; i < 2; i++) AddCoin(COIN, GetScriptForPQKey(pq));
+        return std::make_shared<AsyncRPCOperation_sendmany>(builder(), contextual(), pqaddr,
+            std::vector<SendManyRecipient>{SendManyRecipient(taddr, 3 * COIN / 2, "")}, std::vector<SendManyRecipient>(), 1);
+    };
+    const Make mergePQ = [&] {
+        return mergeOf({AddCoin(COIN, GetScriptForPQKey(pq)), AddCoin(COIN, GetScriptForPQKey(pq))}, GetScriptForPQKey(pq));
+    };
+    const auto fails = [&](const std::shared_ptr<AsyncRPCOperation>& operation, int code) {
+        operation->main();
+        BOOST_CHECK(operation->isFailed());
+        BOOST_CHECK_MESSAGE(operation->getErrorCode() == code, operation->getErrorCode() << ": " << operation->getErrorMessage());
+        BOOST_CHECK(wallet->lockAt == LocksAtRead::NONE);
+        BOOST_CHECK_MESSAGE(pwalletMain->IsLocked(), operation->getErrorMessage());
+        std::vector<COutPoint> locked;
+        LOCK2(cs_main, pwalletMain->cs_wallet);
+        pwalletMain->ListLockedCoins(locked);
+        BOOST_CHECK(locked.empty());
+    };
+    for (const auto& make : {sendmany, merge, shield}) {
+        BOOST_REQUIRE(Unlock());
+        {
+            // The mempool does not know the coin and refuses the transaction, which the wallet already holds.
+            const auto operation = make();
+            LocksInCommit locks;
+            fails(operation, RPC_WALLET_ERROR);
+            BOOST_CHECK_MESSAGE(Contains(operation->getErrorMessage(), "SendTransaction: "), operation->getErrorMessage());
+        }
+        BOOST_REQUIRE(Unlock());
+        const auto operation = make();
+        wallet->lockAt = LocksAtRead::TRANSPARENT;
+        fails(operation, RPC_WALLET_UNLOCK_NEEDED);
+    }
+    // Between two post-quantum signatures
+    for (const auto& make : {sendmanyPQ, mergePQ}) {
+        BOOST_REQUIRE(Unlock());
+        const auto operation = make();
+        wallet->nSkip = 1;
+        wallet->lockAt = LocksAtRead::PQ;
+        fails(operation, RPC_WALLET_UNLOCK_NEEDED);
+    }
+    // At the top-up of an empty key pool, for the change key
+    BOOST_REQUIRE(Unlock());
+    {
+        LOCK(pwalletMain->cs_wallet);
+        pwalletMain->setKeyPool.clear();
+    }
+    const auto operation = sendmany();
+    wallet->lockAt = LocksAtRead::NEW_KEY;
+    fails(operation, RPC_WALLET_UNLOCK_NEEDED);
+
+    for (const auto upgrade : {Consensus::UPGRADE_OVERWINTER, Consensus::UPGRADE_SAPLING, Consensus::UPGRADE_PQREADY})
+        UpdateNetworkUpgradeParameters(upgrade, Consensus::NetworkUpgrade::NO_ACTIVATION_HEIGHT);
 }
 
 /** z_mergetoaddress while the wallet locks at the read of a note's spending key, with real notes in the wallet. */

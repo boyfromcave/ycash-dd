@@ -113,6 +113,7 @@ void AsyncRPCOperation_shieldcoinbase::main() {
 
     set_state(OperationStatus::EXECUTING);
     start_execution_clock();
+    SendBegins();
 
     bool success = false;
 
@@ -139,6 +140,10 @@ void AsyncRPCOperation_shieldcoinbase::main() {
     } catch (...) {
         set_error_code(-2);
         set_error_message("unknown error");
+    }
+    if (!success && LockedBeforeCommit()) {
+        set_error_code(RPC_WALLET_UNLOCK_NEEDED);
+        set_error_message(LOCKED_BEFORE_COMMIT);
     }
 
 #ifdef ENABLE_MINING
@@ -252,7 +257,7 @@ bool ShieldToAddress::operator()(const libzcash::SaplingPaymentAddress &zaddr) c
     m_op->builder_.SendChangeTo(zaddr, ovk);
 
     // Build the transaction
-    m_op->tx_ = BuildOrThrow(m_op->builder_);
+    m_op->tx_ = m_op->builder_.Build().GetTxOrThrow();
 
     UniValue sendResult = SendTransaction(m_op->tx_, std::nullopt, m_op->testmode);
     m_op->set_result(sendResult);
