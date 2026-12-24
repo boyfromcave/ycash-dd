@@ -125,14 +125,20 @@ bool VerifyAllInputs(const CTransaction& tx, const CCoinsViewCache& view, uint32
     const unsigned int flags = STANDARD_SCRIPT_VERIFY_FLAGS | vaultFlags;
     std::shared_ptr<const vault::SetSnapshot> snapshot;
     if (vaultFlags) snapshot = vault::TipSnapshot();
-    PrecomputedTransactionData txdata(tx);
+    // The coin of every input first: inputs of one post-quantum address may share a signature.
+    std::vector<CTxOut> prevouts;
+    prevouts.reserve(tx.vin.size());
     for (unsigned int i = 0; i < tx.vin.size(); i++) {
         const CCoins* coins = view.AccessCoins(tx.vin[i].prevout.hash);
         if (!coins || !coins->IsAvailable(tx.vin[i].prevout.n)) {
             error = strprintf("input %u is unknown or spent", i);
             return false;
         }
-        const CTxOut& prev = coins->vout[tx.vin[i].prevout.n];
+        prevouts.push_back(coins->vout[tx.vin[i].prevout.n]);
+    }
+    PrecomputedTransactionData txdata(tx, prevouts);
+    for (unsigned int i = 0; i < tx.vin.size(); i++) {
+        const CTxOut& prev = prevouts[i];
         ScriptError serror = SCRIPT_ERR_OK;
         const bool ok = vaultFlags
             ? VerifyScript(tx.vin[i].scriptSig, prev.scriptPubKey, flags,

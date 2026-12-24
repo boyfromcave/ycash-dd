@@ -125,7 +125,7 @@ struct PrecomputedTransactionData
     std::optional<PQSharedData> pqShared;
 
     PrecomputedTransactionData(const CTransaction& tx);
-    /** With the coin of each input, in input order: finds the groups. No caller yet. */
+    /** With the coin of each input, in input order: finds the groups. */
     PrecomputedTransactionData(const CTransaction& tx, const std::vector<CTxOut>& spent);
 };
 

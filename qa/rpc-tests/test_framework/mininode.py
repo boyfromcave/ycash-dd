@@ -183,6 +183,17 @@ def ser_vector(l):
     return r
 
 
+def ser_compact_size(l):
+    if l < 253:
+        return struct.pack("B", l)
+    elif l < 0x10000:
+        return struct.pack("<BH", 253, l)
+    elif l < 0x100000000:
+        return struct.pack("<BI", 254, l)
+    else:
+        return struct.pack("<BQ", 255, l)
+
+
 def deser_uint256_vector(f):
     nit = struct.unpack("<B", f.read(1))[0]
     if nit == 253:
