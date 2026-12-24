@@ -14,13 +14,11 @@
 
 namespace forced {
 
-/** Of a transaction with this lock time (and final sequences) HasPQSharedGroup says yes. */
-static const uint32_t RELAY_GROUP_LOCKTIME = 90;
-/** Of one with this lock time ComputePQShared makes a group: the first input LEADER, the others MEMBER. */
+extern bool sharedBuilt, multisigBuilt, bonsaiBuilt;   // the answers of the three Built functions
+/** Of a transaction with this lock time ComputePQShared makes a group: the first input LEADER, the others MEMBER. */
 static const uint32_t GROUP_LOCKTIME = 91;
 
-extern std::vector<CTxOut> relaySpent;          // the coins HasPQSharedGroup was last handed
-extern bool multisigInput;                      // HasPQMultisigInput's answer
+extern std::vector<CTxOut> relaySpent;          // the coins ComputePQShared was last handed
 
 extern int prechecks;
 extern PQShareRole precheckRole;
@@ -33,7 +31,6 @@ extern CScript multisigScript;
 extern unsigned int multisigFlags;
 extern uint32_t multisigBranch;
 
-extern bool bonsaiBuilt;                        // pq::BonsaiBuilt's answer
 extern int bonsaiCalls;
 extern bool bonsaiOk;                           // BonsaiVerify's answer
 

@@ -46,7 +46,9 @@ BOOST_AUTO_TEST_CASE(not_built)
     BOOST_CHECK(!pq::BonsaiSign(valtype(pq::BONSAI_SEED_SIZE), pq::BonsaiMode::REGULAR, uint256(), out, error));
     BOOST_CHECK(out.empty() && !error.empty());
     const CScript spk = CScript() << valtype(32, 1) << OP_3 << OP_CHECKPQSIG;
-    BOOST_CHECK(!HasPQBonsaiInput({CTxOut(1, spk)}));
+    CMutableTransaction m;
+    m.vin.resize(1);
+    BOOST_CHECK(!HasPQBonsaiInput(CTransaction(m), {CTxOut(1, spk)}));
     // No height admits it.
     Consensus::Params p = Params(CBaseChainParams::REGTEST).GetConsensus();
     p.vUpgrades[Consensus::UPGRADE_PQREADY].nActivationHeight = 10;
@@ -55,6 +57,21 @@ BOOST_AUTO_TEST_CASE(not_built)
         BOOST_CHECK(!(GetVaultScriptFlags(h, p) & SCRIPT_VERIFY_PQ_BONSAI));
         BOOST_CHECK(!IsPQCoinbaseScript(p, h, spk));
         BOOST_CHECK(!IsPQCoinbaseSchemeUnusable(p, h, spk));
+    }
+}
+
+BOOST_AUTO_TEST_CASE(refused_with_and_without_the_flag)
+{
+    // A well-formed check of the scheme fails the script; it does not push false for the OP_NOT.
+    CScript s;
+    for (int i = 0; i < 15; i++) s << valtype(520, 1);
+    s << valtype(13, 1) << OP_16 << valtype(40, 1) << OP_1 << valtype(32, 1) << OP_3 << OP_CHECKPQSIG << OP_NOT;
+    const unsigned int pq = SCRIPT_VERIFY_PQ | SCRIPT_VERIFY_PQ_FALCON | SCRIPT_VERIFY_VAULT;
+    for (const unsigned int flags : {pq, pq | SCRIPT_VERIFY_PQ_BONSAI}) {
+        std::vector<valtype> stack;
+        ScriptError err = SCRIPT_ERR_OK;
+        BOOST_CHECK(!EvalScript(stack, s, flags, BaseSignatureChecker(), 1, &err));
+        BOOST_CHECK_EQUAL(err, SCRIPT_ERR_PQ_SCHEME);
     }
 }
 
