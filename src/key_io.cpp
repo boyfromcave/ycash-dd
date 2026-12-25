@@ -538,7 +538,7 @@ libzcash::SaplingIncomingViewingKey KeyIO::DecodeIVK(const std::string& str)
         }
     }
 
-    memory_cleanse(data.data(), data.size());
+    if (!data.empty()) memory_cleanse(data.data(), data.size());
     libzcash::SaplingIncomingViewingKey ret;
     ret.SetNull();
     return ret;
