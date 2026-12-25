@@ -19,8 +19,10 @@
 #include "key_io.h"
 #include "keystore.h"
 #include "main.h"
+#include "net.h"
 #include "policy/policy.h"
 #include "policy/pqfeatures.h"
+#include "protocol.h"
 #include "pqkey.h"
 #include "rpc/server.h"
 #include "script/ismine.h"
@@ -137,6 +139,39 @@ UniValue Params1(const UniValue& a)
     UniValue params(UniValue::VARR);
     params.push_back(a);
     return params;
+}
+
+/** The ids of every inv message in the node's send queue, in the order sent and with repeats; the queue is then emptied. */
+std::vector<uint256> SentInvIds(CNode& node)
+{
+    std::vector<uint256> ids;
+    for (const CSerializeData& msg : node.vSendMsg) {
+        if (std::string(msg.begin() + MESSAGE_START_SIZE, msg.begin() + MESSAGE_START_SIZE + 3) != "inv") continue;
+        CDataStream s(msg.begin() + CMessageHeader::HEADER_SIZE, msg.end(), SER_NETWORK, PROTOCOL_VERSION);
+        std::vector<CInv> inv;
+        s >> inv;
+        for (const CInv& i : inv) ids.push_back(i.hash);
+    }
+    node.vSendMsg.clear();
+    node.nSendSize = 0;
+    return ids;
+}
+
+/** The ids that wait in the node's queue of announcements. */
+std::set<uint256> Queued(CNode& node)
+{
+    LOCK(node.cs_inventory);
+    std::set<uint256> ids;
+    for (const CInv& inv : node.vInventoryToSend) ids.insert(inv.hash);
+    return ids;
+}
+
+std::set<uint256> Minus(const std::set<uint256>& a, const std::set<uint256>& b)
+{
+    std::set<uint256> r;
+    for (const uint256& x : a)
+        if (!b.count(x)) r.insert(x);
+    return r;
 }
 
 } // namespace
@@ -828,6 +863,97 @@ BOOST_AUTO_TEST_CASE(not_mine_and_not_signed_by_one_key)
         BOOST_CHECK(CombineSignatures(multisig, checker, shorter, longer, branch).scriptSig == longer.scriptSig);
         BOOST_CHECK(CombineSignatures(multisig, checker, longer, shorter, branch).scriptSig == longer.scriptSig);
     }
+}
+
+
+// The announcement test of SendMessages. An id is judged when it is about to go out, once for a peer: not while it
+// waits for the trickle pass (as ycash6 main.cpp, the loop over setInventoryTxToSend). A held-back id is sent on no
+// kind of pass, leaves the queue and is not marked as known, so the same peer is told once the height is reached.
+BOOST_AUTO_TEST_CASE(held_back_inv_is_judged_once)
+{
+    Switches s(true, false);   // Bonsai is never usable here: with its switch on something would wait at every height
+    for (auto idx : {Consensus::UPGRADE_OVERWINTER, Consensus::UPGRADE_SAPLING, Consensus::UPGRADE_PQREADY}) UpdateNetworkUpgradeParameters(idx, 1);
+    LOCK(cs_main);
+    BOOST_REQUIRE_EQUAL(chainActive.Height(), 0);   // the next block is 1
+    const size_t K = 64;
+    CMutableTransaction fund = Tx(1, 1);
+    fund.vout.clear();
+    for (size_t i = 0; i < K; i++) fund.vout.push_back(CTxOut(COIN, CScript() << OP_CHECKPQMULTISIG));
+    for (size_t i = 0; i < K; i++) fund.vout.push_back(CTxOut(COIN, CScript() << OP_NOP));
+    const CTransaction fundTx(fund);
+    pcoinsTip->ModifyCoins(fundTx.GetHash())->FromTx(fundTx, 1);
+    std::set<uint256> forms, plains, all;
+    TestMemPoolEntryHelper entry;
+    for (size_t n = 0; n < 2 * K; n++) {
+        CMutableTransaction m = Tx(1, 0);
+        m.vin[0].prevout = COutPoint(fundTx.GetHash(), n);
+        m.nExpiryHeight = 0;
+        mempool.addUnchecked(m.GetHash(), entry.BranchId(0x50515231).Time(GetTime()).FromTx(m));
+        (n < K ? forms : plains).insert(m.GetHash());
+        all.insert(m.GetHash());
+    }
+    BOOST_REQUIRE_EQUAL(all.size(), 2 * K);
+    const Consensus::Params& p = Params().GetConsensus();
+    const CAddress addr(CService(CNetAddr("10.0.0.1"), 8233));
+    const auto asSet = [](const std::vector<uint256>& v) { return std::set<uint256>(v.begin(), v.end()); };
+
+    for (int n = 0; n < 2; n++) {   // each peer has its own count
+        UpdateRegtestPQFeatures(2, 0);   // first use at 2: block 1 holds a multisig spend back
+        BOOST_REQUIRE_EQUAL(PQFeatureRelayRefusal(mempool.mapTx.find(*forms.begin())->GetTx(), *pcoinsTip, mempool, p, 1).value_or(""), "pq-multisig-not-yet");
+        CNode peer(INVALID_SOCKET, addr, "", true);
+        peer.nVersion = PROTOCOL_VERSION;
+        peer.fRelayTxes = true;
+        for (const uint256& id : all) peer.PushInventory(CInv(MSG_TX, id));
+        forced::relayJudgements = 0;
+
+        // Five passes that do not trickle: one id in four goes out at once, the others wait and are not judged.
+        std::set<uint256> waiting;
+        for (int pass = 0; pass < 5; pass++) {
+            SendMessages(p, &peer, false);
+            const std::vector<uint256> sent = SentInvIds(peer);
+            const std::set<uint256> q = Queued(peer);
+            if (pass == 0) {
+                waiting = q;
+                BOOST_CHECK(!q.empty() && q.size() < 2 * K);
+                BOOST_CHECK(!Minus(forms, q).empty());                        // a held-back id was about to go out
+                BOOST_CHECK(asSet(sent) == Minus(plains, q));                 // and did not
+                BOOST_CHECK_EQUAL(sent.size(), Minus(plains, q).size());
+            } else {
+                BOOST_CHECK(sent.empty());
+                BOOST_CHECK(q == waiting);
+            }
+            BOOST_CHECK_EQUAL(forced::relayJudgements, (int)(2 * K - waiting.size()));
+        }
+        // The trickle pass sends the rest. Every id was judged once, however long it waited.
+        SendMessages(p, &peer, true);
+        std::vector<uint256> sent = SentInvIds(peer);
+        BOOST_CHECK(asSet(sent) == Minus(waiting, forms));
+        BOOST_CHECK_EQUAL(sent.size(), Minus(waiting, forms).size());
+        BOOST_CHECK_EQUAL(forced::relayJudgements, (int)(2 * K));
+        BOOST_CHECK(Queued(peer).empty());   // a held-back id does not stay in the queue
+
+        // The height is reached. The same peer knows the plain ids and none of the held-back ones.
+        UpdateRegtestPQFeatures(1, 0);
+        for (const uint256& id : all) peer.PushInventory(CInv(MSG_TX, id));
+        BOOST_CHECK(Queued(peer) == forms);
+        SendMessages(p, &peer, true);
+        sent = SentInvIds(peer);
+        BOOST_CHECK(asSet(sent) == forms);
+        BOOST_CHECK_EQUAL(sent.size(), K);
+        BOOST_CHECK_EQUAL(forced::relayJudgements, (int)(2 * K));   // nothing waits now: no coin is read
+    }
+
+    // Two equal ids in one queue are sent once, as before; an id that is not in the pool is sent, as before.
+    CNode twice(INVALID_SOCKET, addr, "", true);
+    twice.nVersion = PROTOCOL_VERSION;
+    twice.fRelayTxes = true;
+    const uint256 notPooled = uint256S("abcd");
+    for (const uint256& id : {*plains.begin(), *plains.begin(), notPooled}) twice.PushInventory(CInv(MSG_TX, id));
+    SendMessages(p, &twice, true);
+    BOOST_CHECK(SentInvIds(twice) == (std::vector<uint256>{*plains.begin(), notPooled}));
+
+    mempool.clear();
+    for (auto idx : {Consensus::UPGRADE_PQREADY, Consensus::UPGRADE_SAPLING, Consensus::UPGRADE_OVERWINTER}) UpdateNetworkUpgradeParameters(idx, NEVER);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

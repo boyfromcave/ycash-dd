@@ -7844,20 +7844,9 @@ bool SendMessages(const Consensus::Params& params, CNode* pto, bool fSendTrickle
         //
         vector<CInv> vInv;
         vector<CInv> vInvWait;
-        // Asked before cs_inventory is taken: a wallet send queues its inv while it holds mempool.cs. An id queued in
-        // between was accepted for this same next block.
-        vector<CInv> vQueued;
-        {
-            LOCK(pto->cs_inventory);
-            vQueued = pto->vInventoryToSend;
-        }
-        std::set<uint256> setHeldBack;
-        for (const CInv& inv : vQueued) {
-            LOCK(mempool.cs);
-            const auto it = mempool.mapTx.find(inv.hash);
-            if (inv.type == MSG_TX && it != mempool.mapTx.end() && IsPQFormHeldBack(it->GetTx(), params, chainActive.Height() + 1))
-                setHeldBack.insert(inv.hash);
-        }
+        // The ids this pass sends. The held-back test is asked once per id, when the id is about to go out, and
+        // between two holds of cs_inventory: a wallet send queues its inv while it holds mempool.cs.
+        vector<CInv> vInvNow;
         {
             LOCK(pto->cs_inventory);
             // Avoid possibly adding to pto->filterInventoryKnown after it has been reset in CloseSocketDisconnect.
@@ -7891,7 +7880,28 @@ bool SendMessages(const Consensus::Params& params, CNode* pto, bool fSendTrickle
                     }
                 }
 
-                if (inv.type == MSG_TX && setHeldBack.count(inv.hash))
+                vInvNow.push_back(inv);
+            }
+            pto->vInventoryToSend = vInvWait;
+        }
+        std::set<uint256> setHeldBack;
+        for (const CInv& inv : vInvNow) {
+            if (inv.type != MSG_TX) continue;
+            LOCK(mempool.cs);
+            const auto it = mempool.mapTx.find(inv.hash);
+            if (it != mempool.mapTx.end() && IsPQFormHeldBack(it->GetTx(), params, chainActive.Height() + 1))
+                setHeldBack.insert(inv.hash);
+        }
+        {
+            LOCK(pto->cs_inventory);
+            // As above.
+            if (pto->fDisconnect) {
+                return true;
+            }
+            for (const CInv& inv : vInvNow)
+            {
+                // A held-back id is dropped: not sent, not marked as known. The second of two equal ids is known.
+                if (inv.type == MSG_TX && (setHeldBack.count(inv.hash) || pto->filterInventoryKnown.contains(inv.hash)))
                     continue;
 
                 pto->filterInventoryKnown.insert(inv.hash);
@@ -7903,7 +7913,6 @@ bool SendMessages(const Consensus::Params& params, CNode* pto, bool fSendTrickle
                     vInv.clear();
                 }
             }
-            pto->vInventoryToSend = vInvWait;
         }
         if (!vInv.empty())
             pto->PushMessage("inv", vInv);

@@ -23,6 +23,7 @@
 
 namespace forced {
 std::vector<CTxOut> relaySpent;
+int relayJudgements = 0;
 bool sharedBuilt = true, multisigBuilt = true, bonsaiBuilt = true;
 bool multisigFormsBuilt = true;
 int prechecks = 0;
@@ -53,7 +54,11 @@ bool PQMultisigFormsBuilt() { return forced::multisigFormsBuilt; }
 
 bool pq::BonsaiBuilt() { return forced::bonsaiBuilt; }
 
-bool HasPQSharedGroup(const CTransaction& tx, const std::vector<CTxOut>& spent) { return PQSharedBuilt() && ComputePQShared(tx, spent); }
+bool HasPQSharedGroup(const CTransaction& tx, const std::vector<CTxOut>& spent)
+{
+    forced::relayJudgements++;
+    return PQSharedBuilt() && ComputePQShared(tx, spent);
+}
 bool HasPQMultisigInput(const CTransaction& tx, const std::vector<CTxOut>& spent)
 {
     return PQMultisigBuilt() && AnyInputOpcode(tx, spent, [](opcodetype op, opcodetype) { return op == OP_CHECKPQMULTISIG; });

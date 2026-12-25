@@ -20,6 +20,7 @@ extern bool multisigFormsBuilt;                         // PQMultisigFormsBuilt'
 static const uint32_t GROUP_LOCKTIME = 91;
 
 extern std::vector<CTxOut> relaySpent;          // the coins ComputePQShared was last handed
+extern int relayJudgements;                     // the calls of HasPQSharedGroup: one for each transaction the relay test judges
 
 extern int prechecks;
 extern PQShareRole precheckRole;
