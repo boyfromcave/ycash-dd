@@ -7844,7 +7844,20 @@ bool SendMessages(const Consensus::Params& params, CNode* pto, bool fSendTrickle
         //
         vector<CInv> vInv;
         vector<CInv> vInvWait;
-        const int nNextHeight = GetHeight() + 1;
+        // Asked before cs_inventory is taken: a wallet send queues its inv while it holds mempool.cs. An id queued in
+        // between was accepted for this same next block.
+        vector<CInv> vQueued;
+        {
+            LOCK(pto->cs_inventory);
+            vQueued = pto->vInventoryToSend;
+        }
+        std::set<uint256> setHeldBack;
+        for (const CInv& inv : vQueued) {
+            LOCK(mempool.cs);
+            const auto it = mempool.mapTx.find(inv.hash);
+            if (inv.type == MSG_TX && it != mempool.mapTx.end() && IsPQFormHeldBack(it->GetTx(), params, chainActive.Height() + 1))
+                setHeldBack.insert(inv.hash);
+        }
         {
             LOCK(pto->cs_inventory);
             // Avoid possibly adding to pto->filterInventoryKnown after it has been reset in CloseSocketDisconnect.
@@ -7878,12 +7891,8 @@ bool SendMessages(const Consensus::Params& params, CNode* pto, bool fSendTrickle
                     }
                 }
 
-                if (inv.type == MSG_TX) {
-                    LOCK(mempool.cs);
-                    const auto it = mempool.mapTx.find(inv.hash);
-                    if (it != mempool.mapTx.end() && IsPQFormHeldBack(it->GetTx(), params, nNextHeight))
-                        continue;
-                }
+                if (inv.type == MSG_TX && setHeldBack.count(inv.hash))
+                    continue;
 
                 pto->filterInventoryKnown.insert(inv.hash);
 
