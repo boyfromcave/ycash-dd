@@ -12,6 +12,7 @@
 #include "coins.h"
 #include "addressindex.h"
 #include "consensus/validation.h"
+#include "dbwrapper.h"
 #include "crypto/pq/sign.h"
 #include "crypto/pq/scheme.h"
 #include "experimental_features.h"
@@ -183,6 +184,13 @@ std::set<uint256> Minus(const std::set<uint256>& a, const std::set<uint256>& b)
     for (const uint256& x : a)
         if (!b.count(x)) r.insert(x);
     return r;
+}
+
+/** `head` then `tail`, byte for byte. */
+CScript Raw(valtype head, const valtype& tail)
+{
+    head.insert(head.end(), tail.begin(), tail.end());
+    return CScript(head.begin(), head.end());
 }
 
 } // namespace
@@ -876,7 +884,6 @@ BOOST_AUTO_TEST_CASE(not_mine_and_not_signed_by_one_key)
     }
 }
 
-
 // The announcement test of SendMessages. An id is judged when it is about to go out, once for a peer: not while it
 // waits for the trickle pass (as ycash6 main.cpp, the loop over setInventoryTxToSend). A held-back id is sent on no
 // kind of pass, leaves the queue and is not marked as known, so the same peer is told once the height is reached.
@@ -1002,6 +1009,259 @@ BOOST_AUTO_TEST_CASE(getdata_reads_the_relay_store_only_while_a_feature_waits)
         mapRelay.clear();
     }
     for (auto idx : {Consensus::UPGRADE_PQREADY, Consensus::UPGRADE_SAPLING, Consensus::UPGRADE_OVERWINTER}) UpdateNetworkUpgradeParameters(idx, NEVER);
+}
+
+// A script one byte away from the form is no multisig output for the matcher, the address index or the value pool.
+BOOST_AUTO_TEST_CASE(script_near_misses)
+{
+    Switches s(true, false);
+    const valtype h32(HASH.begin(), HASH.end());
+    valtype pushed = {0x20};
+    pushed.insert(pushed.end(), h32.begin(), h32.end());
+    BOOST_REQUIRE(Raw(pushed, {0x52, 0xc3}) == Multisig());
+    std::vector<CScript> misses;
+    for (const unsigned char first : {0x1f, 0x21, 0x00, 0x4c}) {   // 35 bytes with another first byte
+        valtype v = {first};
+        v.insert(v.end(), h32.begin(), h32.end());
+        misses.push_back(Raw(v, {0x52, 0xc3}));
+    }
+    misses.push_back(Raw(pushed, {0x52, 0xc3, 0x61}));   // a byte more, at the end
+    misses.push_back(Raw(pushed, {0x52, 0xc3, 0xc3}));
+    {
+        valtype v = {0x61};                              // and in front
+        v.insert(v.end(), pushed.begin(), pushed.end());
+        misses.push_back(Raw(v, {0x52, 0xc3}));
+    }
+    misses.push_back(Raw(pushed, {0x52}));               // a byte less
+    misses.push_back(Raw(pushed, {0xc3}));
+    misses.push_back(Raw(pushed, {0x52, 0xc4}));         // the neighbours of the two last bytes (0xc2 below)
+    misses.push_back(Raw(pushed, {0x51, 0xc3}));
+    misses.push_back(Raw(pushed, {0x53, 0xc3}));
+    for (const CScript& m : misses) {
+        const std::string hex = HexStr(m.begin(), m.end());
+        txnouttype type;
+        std::vector<valtype> sol;
+        uint256 hash;
+        CTxDestination dest;
+        BOOST_CHECK_MESSAGE(!MatchPQMultisig(m, hash), hex);
+        BOOST_CHECK_MESSAGE(!Solver(m, type, sol) && type == TX_NONSTANDARD, hex);
+        BOOST_CHECK_MESSAGE(!ExtractDestination(m, dest), hex);
+        BOOST_CHECK_MESSAGE(m.GetType() == CScript::UNKNOWN, hex);
+        BOOST_CHECK_MESSAGE(m.AddressHash() == uint160(), hex);
+        BOOST_CHECK_MESSAGE(valuepools::ClassifyTransparentScript(m).cls == valuepools::PoolClass::TRANSPARENT_ECC, hex);
+    }
+    // The other neighbour of the last byte is the script of a Falcon key: its own type everywhere.
+    const CScript key = Raw(pushed, {0x52, 0xc2});
+    uint256 hash;
+    BOOST_REQUIRE(key == PQPKH(FALCON));
+    BOOST_CHECK(!MatchPQMultisig(key, hash));
+    BOOST_CHECK_EQUAL(key.GetType(), CScript::P2PQPKH);
+    BOOST_CHECK(valuepools::ClassifyTransparentScript(key).cls == valuepools::PoolClass::TRANSPARENT_PQ);
+}
+
+// The address: one version per network, exactly 32 bytes after it. The id: equal and ordered by scheme and hash.
+BOOST_AUTO_TEST_CASE(address_near_misses_and_id_order)
+{
+    Switches s(true, false);
+    const auto address = [](valtype version, size_t n) {
+        version.insert(version.end(), HASH.begin(), HASH.begin() + std::min<size_t>(n, 32));
+        if (n > 32) version.insert(version.end(), n - 32, 0x11);
+        return EncodeBase58Check(version);
+    };
+    KeyIO keyIO(Params());
+    BOOST_CHECK(keyIO.DecodeDestination(address({0x4C, 0x55, 0x84}, 32)) == CTxDestination(CPQMultisigID(FALCON, HASH)));
+    BOOST_CHECK(!IsValidDestination(keyIO.DecodeDestination(address({0x4C, 0x55, 0x84}, 33))));
+    BOOST_CHECK(!IsValidDestination(keyIO.DecodeDestination(address({0x4C, 0x55, 0x84}, 31))));
+    BOOST_CHECK(!IsValidDestination(keyIO.DecodeDestination(address({0x4C, 0x55}, 33))));
+    for (const valtype& version : {valtype{0x4C, 0x55, 0x85}, valtype{0x4C, 0x55, 0x83}, valtype{0x4C, 0x54, 0x84}, valtype{0x4D, 0x55, 0x84}})
+        BOOST_CHECK_MESSAGE(!IsValidDestination(keyIO.DecodeDestination(address(version, 32))), HexStr(version));
+
+    // Each network reads and writes its own version and refuses the two others.
+    for (const char* network : {"main", "test", "regtest"}) {
+        KeyIO k(Params(network));
+        for (const char* of : {"main", "test", "regtest"}) {
+            const std::string a = address(PQMultisigAddressVersion(of), 32);
+            const CTxDestination dest = k.DecodeDestination(a);
+            if (std::string(network) == of) {
+                BOOST_CHECK_MESSAGE(dest == CTxDestination(CPQMultisigID(FALCON, HASH)), network);
+                BOOST_CHECK_EQUAL(k.EncodeDestination(CPQMultisigID(FALCON, HASH)), a);
+            } else {
+                BOOST_CHECK_MESSAGE(!IsValidDestination(dest), network << " reads an address of " << of);
+            }
+        }
+    }
+
+    const CPQMultisigID a(FALCON, HASH), b(FALCON, uint256S("22")), c(SLH, HASH);
+    BOOST_CHECK(a == a && !(a != a));
+    BOOST_CHECK(a != b && !(a == b));
+    BOOST_CHECK(a != c && !(a == c));
+    BOOST_CHECK(!(a < a));
+    BOOST_CHECK((a < b) != (b < a));
+    BOOST_CHECK(c < a && !(a < c) && c < b && !(b < c));   // the scheme first
+    BOOST_CHECK_EQUAL((std::set<CPQMultisigID>{a, b, c}).size(), 3U);
+    std::map<CTxDestination, int> book;
+    book[a] = 1;
+    book[b] = 2;
+    book[CPQKeyID(FALCON, HASH)] = 3;   // a key with the same 32 bytes is another destination
+    BOOST_CHECK_EQUAL(book.size(), 3U);
+    BOOST_CHECK(book[a] == 1 && book[b] == 2);
+}
+
+// A multisig input whose scriptSig does not run is not standard, and the policy file is not asked.
+BOOST_AUTO_TEST_CASE(multisig_input_that_does_not_run)
+{
+    Switches s(true, false);
+    CCoinsView base;
+    CCoinsViewCache view(&base);
+    CMutableTransaction fund = Tx(1, 1);
+    fund.vout = {CTxOut(5000, Multisig())};
+    const CTransaction fundTx(fund);
+    view.ModifyCoins(fundTx.GetHash())->FromTx(fundTx, 1);
+    CMutableTransaction ms = Tx(1, 0);
+    ms.vin[0].prevout = COutPoint(fundTx.GetHash(), 0);
+    const uint32_t branch = 0x50515231;
+    forced::multisigInputOk = true;
+    forced::multisigInputCalls = 0;
+    ms.vin[0].scriptSig = CScript() << valtype(3, 1);
+    BOOST_CHECK(AreInputsStandard(CTransaction(ms), view, branch));
+    BOOST_CHECK_EQUAL(forced::multisigInputCalls, 1);
+    const valtype cut = {0x05, 0x01, 0x02};   // a push of five bytes that has two
+    for (const CScript& bad : {CScript(cut.begin(), cut.end()), CScript() << OP_ADD, CScript() << valtype(3, 1) << OP_VERIFY << OP_VERIFY}) {
+        forced::multisigInputCalls = 0;
+        ms.vin[0].scriptSig = bad;
+        BOOST_CHECK_MESSAGE(!AreInputsStandard(CTransaction(ms), view, branch), HexStr(bad.begin(), bad.end()));
+        BOOST_CHECK_EQUAL(forced::multisigInputCalls, 0);
+    }
+}
+
+// The pools of two blocks: valueDelta is the block's change, not the total.
+BOOST_AUTO_TEST_CASE(rpc_transparent_pool_deltas)
+{
+    Switches s(true, false);
+    const fs::path dir = fs::temp_directory_path() / fs::unique_path("pq-hooks-deltas-%%%%-%%%%");
+    const auto field = [](const UniValue& arr, const std::string& id, const char* name) -> int64_t {
+        for (size_t i = 0; i < arr.size(); i++)
+            if (find_value(arr[i], "id").getValStr() == id) return find_value(arr[i], name).get_int64();
+        return -1;
+    };
+    valuepools::Open(dir, true);
+    BOOST_REQUIRE(valuepools::IsOpen());
+    uint256 hGenesis = Params().GenesisBlock().GetHash(), h1 = uint256S("61"), h2 = uint256S("62");
+    CBlockIndex iGenesis, i1, i2;
+    iGenesis.phashBlock = &hGenesis;
+    iGenesis.nHeight = 0;
+    i1.phashBlock = &h1;
+    i1.pprev = &iGenesis;
+    i1.nHeight = 1;
+    i2.phashBlock = &h2;
+    i2.pprev = &i1;
+    i2.nHeight = 2;
+    CMutableTransaction cb = Tx(1, 0);
+    cb.vin[0].prevout.SetNull();
+    cb.vout = {CTxOut(500, Multisig()), CTxOut(30, PQPKH(FALCON))};
+    CBlock b1, b2;
+    b1.vtx.push_back(CTransaction(cb));
+    cb.vout = {CTxOut(40, Multisig()), CTxOut(9, CScript() << OP_TRUE)};
+    b2.vtx.push_back(CTransaction(cb));
+    valuepools::BlockConnected(b1, CBlockUndo(), &i1);
+    valuepools::BlockConnected(b2, CBlockUndo(), &i2);
+    const UniValue j = valuepools::TransparentPoolsToJSON(&i2, true), plain = valuepools::TransparentPoolsToJSON(&i2, false);
+    valuepools::Close();
+    fs::remove_all(dir);
+    BOOST_REQUIRE_MESSAGE(find_value(j, "monitored").get_bool(), j.write());
+    const UniValue pools = find_value(j, "pools");
+    BOOST_CHECK_EQUAL(field(pools, "pq_multisig", "chainValueZat"), 540);
+    BOOST_CHECK_EQUAL(field(pools, "pq_multisig", "valueDeltaZat"), 40);
+    BOOST_CHECK_EQUAL(field(pools, "transparent_pq", "chainValueZat"), 30);
+    BOOST_CHECK_EQUAL(field(pools, "transparent_pq", "valueDeltaZat"), 0);
+    BOOST_CHECK_EQUAL(field(pools, "transparent_ecc", "chainValueZat"), 9);
+    BOOST_CHECK_EQUAL(field(pools, "transparent_ecc", "valueDeltaZat"), 9);
+    BOOST_CHECK_EQUAL(find_value(find_value(j, "transparent"), "valueDeltaZat").get_int64(), 49);
+    // Without deltas (getblockchaininfo): the totals only.
+    for (size_t i = 0; i < find_value(plain, "pools").size(); i++) BOOST_CHECK(!find_value(plain, "pools")[i].exists("valueDeltaZat"));
+    BOOST_CHECK_EQUAL(field(find_value(plain, "pools"), "pq_multisig", "chainValueZat"), 540);
+}
+
+// The scheme 3 amount of a record. Nothing on this line adds to it, so the running bound of ApplyBlock cannot be
+// reached through it; a parent that holds one out of range is refused, and one in range is carried on unchanged.
+// A stored record with such an amount (written by a ycash6 node) is read: the amount is part of transparent_pq and
+// has no row in pq_by_scheme.
+BOOST_AUTO_TEST_CASE(value_pool_scheme_3_amount)
+{
+    using namespace valuepools;
+    Switches s(true, true);
+    CMutableTransaction cb = Tx(1, 0);
+    cb.vin[0].prevout.SetNull();
+    cb.vout = {CTxOut(11, PQPKH(BONSAI)), CTxOut(13, Multisig()), CTxOut(7, PQPKH(FALCON)), CTxOut(17, CScript() << OP_TRUE)};
+    CBlock block;
+    block.vtx.push_back(CTransaction(cb));
+    Record out;
+    std::string err;
+    for (const CAmount bad : {(CAmount)-1, -MAX_MONEY - 1, MAX_MONEY + 1}) {
+        Record parent;
+        parent.transparent = 1000;   // with -1 the derived ECC amount stays in range: only the amount itself is not
+        parent.pq3 = bad;
+        // As read from a version 2 record.
+        CDataStream ss(SER_DISK, CLIENT_VERSION);
+        ss << parent;
+        Record read;
+        ss >> read;
+        BOOST_REQUIRE(read == parent && read.pq3 == bad);
+        BOOST_CHECK(!read.IsSane());
+        BOOST_CHECK(!ApplyBlock(read, block, CBlockUndo(), out, err));
+        BOOST_CHECK_EQUAL(err, "the parent's record is out of range");
+    }
+    Record parent;
+    parent.transparent = 100;
+    parent.pq1 = 5;
+    parent.pq2 = 7;
+    parent.pq3 = 11;
+    parent.multisig = 13;
+    BOOST_REQUIRE(ApplyBlock(parent, block, CBlockUndo(), out, err));
+    BOOST_CHECK_EQUAL(out.pq3, 11);   // the scheme 3 output of the block is plain transparent value here
+    BOOST_CHECK_EQUAL(out.pq2, 14);
+    BOOST_CHECK_EQUAL(out.multisig, 26);
+    BOOST_CHECK_EQUAL(out.transparent, 148);
+
+    const fs::path dir = fs::temp_directory_path() / fs::unique_path("pq-hooks-scheme3-%%%%-%%%%");
+    uint256 hGenesis = Params().GenesisBlock().GetHash(), h1 = uint256S("61"), h2 = uint256S("62");
+    CBlockIndex iGenesis, i1, i2;
+    iGenesis.phashBlock = &hGenesis;
+    iGenesis.nHeight = 0;
+    i1.phashBlock = &h1;
+    i1.pprev = &iGenesis;
+    i1.nHeight = 1;
+    i2.phashBlock = &h2;
+    i2.pprev = &i1;
+    i2.nHeight = 2;
+    Record negative = parent;
+    negative.pq3 = -1;
+    {
+        CDBWrapper db(dir, 1 << 20, false, true);
+        BOOST_REQUIRE(db.Write(std::make_pair('r', h1), parent));
+        BOOST_REQUIRE(db.Write(std::make_pair('r', h2), negative));
+    }
+    Open(dir, false);
+    BOOST_REQUIRE(IsOpen());
+    const std::optional<Record> got = GetRecord(&i1);
+    const bool haveNegative = (bool)GetRecord(&i2);
+    const UniValue j = TransparentPoolsToJSON(&i1, false);
+    Close();
+    fs::remove_all(dir);
+    BOOST_REQUIRE(got);
+    BOOST_CHECK(*got == parent);
+    BOOST_CHECK(!haveNegative);   // out of range: treated as missing
+    const auto zat = [](const UniValue& arr, const char* key, const std::string& id) -> int64_t {
+        for (size_t i = 0; i < arr.size(); i++)
+            if (find_value(arr[i], key).getValStr() == id) return find_value(arr[i], "chainValueZat").get_int64();
+        return -1;
+    };
+    BOOST_CHECK_EQUAL(zat(find_value(j, "pools"), "id", "transparent_pq"), 23);
+    BOOST_CHECK_EQUAL(zat(find_value(j, "pools"), "id", "transparent_ecc"), 100 - 23 - 13);
+    const UniValue rows = find_value(j, "pq_by_scheme");
+    BOOST_REQUIRE_EQUAL(rows.size(), 2U);   // today: the rows add up to 12, not to 23
+    BOOST_CHECK_EQUAL(zat(rows, "pqscheme", "1"), 5);
+    BOOST_CHECK_EQUAL(zat(rows, "pqscheme", "2"), 7);
 }
 
 BOOST_AUTO_TEST_SUITE_END()
