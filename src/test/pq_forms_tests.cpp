@@ -349,4 +349,19 @@ BOOST_AUTO_TEST_CASE(held_back_transaction_is_not_announced)
     for (auto idx : {Consensus::UPGRADE_PQREADY, Consensus::UPGRADE_SAPLING, Consensus::UPGRADE_OVERWINTER}) UpdateNetworkUpgradeParameters(idx, NEVER);
 }
 
+// Text that is no key and no address: each decoder answers "invalid", and cleanses no buffer that was never
+// allocated (memset on a null pointer; the sanitizer run of the pq_* suites watches this case).
+BOOST_AUTO_TEST_CASE(decoders_of_text_that_is_no_key)
+{
+    KeyIO keyIO(Params());
+    for (const std::string& bad : {std::string(), std::string("!"), std::string("rqk"), std::string("0OIl"), std::string("secret-extended-key-regtest1")}) {
+        BOOST_CHECK_MESSAGE(!keyIO.DecodeSecret(bad).IsValid(), bad);
+        BOOST_CHECK_MESSAGE(!IsValidPaymentAddress(keyIO.DecodePaymentAddress(bad)), bad);
+        BOOST_CHECK_MESSAGE(!IsValidSpendingKey(keyIO.DecodeSpendingKey(bad)), bad);
+        BOOST_CHECK_MESSAGE(!IsValidViewingKey(keyIO.DecodeViewingKey(bad)), bad);
+        BOOST_CHECK_MESSAGE(keyIO.DecodeIVK(bad).IsNull(), bad);
+        BOOST_CHECK_MESSAGE(!IsValidDestination(keyIO.DecodeDestination(bad)), bad);
+    }
+}
+
 BOOST_AUTO_TEST_SUITE_END()
