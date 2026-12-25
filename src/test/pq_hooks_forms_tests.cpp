@@ -1264,4 +1264,62 @@ BOOST_AUTO_TEST_CASE(value_pool_scheme_3_amount)
     BOOST_CHECK_EQUAL(zat(rows, "pqscheme", "2"), 7);
 }
 
+// A store written with the forms switch off holds a multisig coin as plain transparent value. With the switch on, the
+// spend of that coin is taken from a class that holds nothing: the block's record is refused, and that block and the
+// blocks after it are not monitored. Today's answer; the rule for stores that exist is owed before the switch is set.
+BOOST_AUTO_TEST_CASE(pool_store_written_with_the_switch_off)
+{
+    using namespace valuepools;
+    CMutableTransaction cb = Tx(1, 0);
+    cb.vin[0].prevout.SetNull();
+    cb.vout = {CTxOut(40, Multisig()), CTxOut(60, CScript() << OP_TRUE)};
+    CBlock funding, spending;
+    funding.vtx.push_back(CTransaction(cb));
+    CMutableTransaction spend = Tx(1, 0);
+    spend.vout[0].nValue = 40;
+    spending.vtx.push_back(CTransaction(spend));
+    CBlockUndo undo;
+    undo.vtxundo.resize(1);
+    undo.vtxundo[0].vprevout.assign(1, CTxInUndo(CTxOut(40, Multisig())));
+
+    const fs::path dir = fs::temp_directory_path() / fs::unique_path("pq-hooks-switch-%%%%-%%%%");
+    uint256 hGenesis = Params().GenesisBlock().GetHash(), h1 = uint256S("61"), h2 = uint256S("62");
+    CBlockIndex iGenesis, i1, i2;
+    iGenesis.phashBlock = &hGenesis;
+    iGenesis.nHeight = 0;
+    i1.phashBlock = &h1;
+    i1.pprev = &iGenesis;
+    i1.nHeight = 1;
+    i2.phashBlock = &h2;
+    i2.pprev = &i1;
+    i2.nHeight = 2;
+    Record written, out;
+    std::string err;
+    Open(dir, true);
+    BOOST_REQUIRE(IsOpen());
+    {
+        Switches off(false, false);
+        BlockConnected(funding, CBlockUndo(), &i1);
+        const std::optional<Record> r = GetRecord(&i1);
+        BOOST_REQUIRE(r);
+        written = *r;
+        BOOST_CHECK(written.transparent == 100 && written.multisig == 0 && written.TransparentECC() == 100);
+        // With the switch still off the spend is plain value moving.
+        BOOST_REQUIRE(ApplyBlock(written, spending, undo, out, err));
+        BOOST_CHECK(out == written);
+    }
+    {
+        Switches on(true, false);
+        BOOST_CHECK(!ApplyBlock(written, spending, undo, out, err));
+        const std::string end = "a total leaves its range (transparent 100, pq 0+0+0, multisig -40,";
+        BOOST_CHECK_MESSAGE(err.compare(0, end.size(), end) == 0, err);
+        BlockConnected(spending, undo, &i2);
+        BOOST_CHECK(GetRecord(&i1));
+        BOOST_CHECK(!GetRecord(&i2));
+        BOOST_CHECK(!find_value(TransparentPoolsToJSON(&i2, true), "monitored").get_bool());
+    }
+    Close();
+    fs::remove_all(dir);
+}
+
 BOOST_AUTO_TEST_SUITE_END()
