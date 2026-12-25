@@ -165,7 +165,7 @@ UniValue TxShieldedOutputsToJSON(const CTransaction& tx) {
 CTxDestination SpentInfoDestination(
     const COutPoint& prevout, CSpentIndexValue& spentInfo, std::map<uint256, CTransaction>* prevTxs)
 {
-    if (spentInfo.addressType != CScript::P2PQPKH) {
+    if (spentInfo.addressType != CScript::P2PQPKH && spentInfo.addressType != CScript::P2PQMULTISIG) {
         return DestFromAddressHash(spentInfo.addressType, spentInfo.addressHash);
     }
     CTransaction local;
@@ -187,8 +187,9 @@ CTxDestination SpentInfoDestination(
     }
     const CScript& script = prevTx->vout[prevout.n].scriptPubKey;
     CTxDestination dest;
-    if (script.GetType() != CScript::P2PQPKH || script.AddressHash() != spentInfo.addressHash ||
-        !ExtractDestination(script, dest) || !IsPQKeyDestination(dest)) {
+    if (script.GetType() != spentInfo.addressType || script.AddressHash() != spentInfo.addressHash ||
+        !ExtractDestination(script, dest) ||
+        !(spentInfo.addressType == CScript::P2PQPKH ? IsPQKeyDestination(dest) : std::holds_alternative<CPQMultisigID>(dest))) {
         return CNoDestination();
     }
     return dest;
