@@ -466,7 +466,7 @@ T1 DecodeAny(
         }
     }
 
-    memory_cleanse(data.data(), data.size());
+    if (!data.empty()) memory_cleanse(data.data(), data.size());
     return libzcash::InvalidEncoding();
 }
 
