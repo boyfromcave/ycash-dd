@@ -6478,9 +6478,10 @@ void static ProcessGetData(CNode* pfrom, const Consensus::Params& consensusParam
                 if (isInMempool) {
                     isExpiringSoon = IsExpiringSoonTx(tx, currentHeight + 1);
                 }
-                // One that has left the mempool can still be in the relay store, which keeps it serialized.
+                // One that has left the mempool can still be in the relay store, which keeps it serialized: it is read
+                // back only while a feature waits, as nothing is held back otherwise.
                 bool haveTx = isInMempool;
-                if (!isInMempool) {
+                if (!isInMempool && AnyPQFeatureWaits(consensusParams, currentHeight + 1)) {
                     LOCK(cs_mapRelay);
                     const auto mi = mapRelay.find(inv);
                     if (inv.type == MSG_TX && mi != mapRelay.end()) {

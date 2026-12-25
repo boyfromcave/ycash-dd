@@ -29,6 +29,9 @@ namespace Consensus { struct Params; }
  */
 std::optional<std::string> PQFeatureRelayRefusal(const CTransaction& tx, const std::vector<CTxOut>& spent, const Consensus::Params& params, int nNextHeight);
 
+/** A feature of this node is not usable at nNextHeight: only then can a transaction be refused. */
+bool AnyPQFeatureWaits(const Consensus::Params& params, int nNextHeight);
+
 /** The same with the coins read from `view`. Reads none when every feature of this node is usable at nNextHeight. */
 std::optional<std::string> PQFeatureRelayRefusal(const CTransaction& tx, const CCoinsView& view, const Consensus::Params& params, int nNextHeight);
 

@@ -157,6 +157,17 @@ std::vector<uint256> SentInvIds(CNode& node)
     return ids;
 }
 
+/** The commands in the node's send queue, which is then emptied. */
+std::multiset<std::string> SentCommands(CNode& node)
+{
+    std::multiset<std::string> cmds;
+    for (const CSerializeData& msg : node.vSendMsg)
+        cmds.insert(std::string(&msg[MESSAGE_START_SIZE]));
+    node.vSendMsg.clear();
+    node.nSendSize = 0;
+    return cmds;
+}
+
 /** The ids that wait in the node's queue of announcements. */
 std::set<uint256> Queued(CNode& node)
 {
@@ -953,6 +964,43 @@ BOOST_AUTO_TEST_CASE(held_back_inv_is_judged_once)
     BOOST_CHECK(SentInvIds(twice) == (std::vector<uint256>{*plains.begin(), notPooled}));
 
     mempool.clear();
+    for (auto idx : {Consensus::UPGRADE_PQREADY, Consensus::UPGRADE_SAPLING, Consensus::UPGRADE_OVERWINTER}) UpdateNetworkUpgradeParameters(idx, NEVER);
+}
+
+// getdata for a transaction that has left the pool: its stored bytes are read back only while a feature waits.
+BOOST_AUTO_TEST_CASE(getdata_reads_the_relay_store_only_while_a_feature_waits)
+{
+    Switches s(true, false);
+    for (auto idx : {Consensus::UPGRADE_OVERWINTER, Consensus::UPGRADE_SAPLING, Consensus::UPGRADE_PQREADY}) UpdateNetworkUpgradeParameters(idx, 1);
+    LOCK(cs_main);
+    BOOST_REQUIRE_EQUAL(chainActive.Height(), 0);
+    const Consensus::Params& p = Params().GetConsensus();
+    // Stored bytes that are no transaction: reading them back throws.
+    const CInv inv(MSG_TX, uint256S("abcd"));
+    CDataStream junk(SER_NETWORK, PROTOCOL_VERSION);
+    junk << (uint8_t)0xff;
+    {
+        LOCK(cs_mapRelay);
+        mapRelay.clear();
+        mapRelay.insert(std::make_pair(inv, junk));
+    }
+    CNode peer(INVALID_SOCKET, CAddress(CService(CNetAddr("10.0.0.1"), 8233)), "", true);
+    peer.nVersion = PROTOCOL_VERSION;
+    UpdateRegtestPQFeatures(1, 0);   // usable at the next block: nothing waits, nothing is read
+    BOOST_CHECK(!AnyPQFeatureWaits(p, 1));
+    peer.vRecvGetData = {inv};
+    BOOST_CHECK_NO_THROW(ProcessMessages(Params(), &peer));
+    BOOST_CHECK_EQUAL(SentCommands(peer).count("tx"), 1U);
+    UpdateRegtestPQFeatures(2, 0);   // first use at 2: the stored transaction is read and judged
+    BOOST_CHECK(AnyPQFeatureWaits(p, 1));
+    BOOST_CHECK(!AnyPQFeatureWaits(p, 2));
+    peer.vRecvGetData = {inv};
+    BOOST_CHECK_THROW(ProcessMessages(Params(), &peer), std::ios_base::failure);
+    SentCommands(peer);
+    {
+        LOCK(cs_mapRelay);
+        mapRelay.clear();
+    }
     for (auto idx : {Consensus::UPGRADE_PQREADY, Consensus::UPGRADE_SAPLING, Consensus::UPGRADE_OVERWINTER}) UpdateNetworkUpgradeParameters(idx, NEVER);
 }
 

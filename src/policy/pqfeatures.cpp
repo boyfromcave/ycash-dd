@@ -53,8 +53,7 @@ std::optional<std::string> PQFeatureRelayRefusal(const CTransaction& tx, const s
     return std::nullopt;
 }
 
-/** A feature of this node is not usable at nNextHeight: only then can a transaction be refused. */
-static bool AnyPQFeatureWaits(const Consensus::Params& params, int nNextHeight)
+bool AnyPQFeatureWaits(const Consensus::Params& params, int nNextHeight)
 {
     bool wait = false;
     for (const PQFeature f : {PQFeature::SHARED, PQFeature::MULTISIG, PQFeature::BONSAI})
