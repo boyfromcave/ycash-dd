@@ -6348,6 +6348,17 @@ bool static AlreadyHave(const CInv& inv) EXCLUSIVE_LOCKS_REQUIRED(cs_main)
     return true;
 }
 
+/**
+ * A transaction that the mempool would refuse for the next block as "not yet" (PQFeatureRelayRefusal) is neither
+ * announced nor sent to a peer. The pool can hold one after a reorganisation to below the first-use height, when
+ * peers that refuse it may be connected again.
+ */
+static bool IsPQFormHeldBack(const CTransaction& tx, const Consensus::Params& params, int nNextBlockHeight)
+{
+    AssertLockHeld(cs_main);
+    return PQFeatureRelayRefusal(tx, CCoinsViewMemPool(pcoinsTip, mempool), params, nNextBlockHeight).has_value();
+}
+
 void static ProcessGetData(CNode* pfrom, const Consensus::Params& consensusParams)
 {
     int currentHeight = GetHeight();
@@ -6467,8 +6478,19 @@ void static ProcessGetData(CNode* pfrom, const Consensus::Params& consensusParam
                 if (isInMempool) {
                     isExpiringSoon = IsExpiringSoonTx(tx, currentHeight + 1);
                 }
+                // One that has left the mempool can still be in the relay store, which keeps it serialized.
+                bool haveTx = isInMempool;
+                if (!isInMempool) {
+                    LOCK(cs_mapRelay);
+                    const auto mi = mapRelay.find(inv);
+                    if (inv.type == MSG_TX && mi != mapRelay.end()) {
+                        CDataStream(mi->second) >> tx;
+                        haveTx = true;
+                    }
+                }
+                const bool isHeldBack = haveTx && IsPQFormHeldBack(tx, consensusParams, currentHeight + 1);
 
-                if (!isExpiringSoon) {
+                if (!isExpiringSoon && !isHeldBack) {
                     // Send stream from relay memory
                     {
                         LOCK(cs_mapRelay);
@@ -7318,7 +7340,7 @@ bool static ProcessMessage(const CChainParams& chainparams, CNode* pfrom, string
         for (uint256& hash : vtxid) {
             CTransaction tx;
             bool fInMemPool = mempool.lookup(hash, tx);
-            if (fInMemPool && IsExpiringSoonTx(tx, currentHeight + 1)) {
+            if (fInMemPool && (IsExpiringSoonTx(tx, currentHeight + 1) || IsPQFormHeldBack(tx, chainparams.GetConsensus(), currentHeight + 1))) {
                 continue;
             }
 
@@ -7822,6 +7844,7 @@ bool SendMessages(const Consensus::Params& params, CNode* pto, bool fSendTrickle
         //
         vector<CInv> vInv;
         vector<CInv> vInvWait;
+        const int nNextHeight = GetHeight() + 1;
         {
             LOCK(pto->cs_inventory);
             // Avoid possibly adding to pto->filterInventoryKnown after it has been reset in CloseSocketDisconnect.
@@ -7853,6 +7876,13 @@ bool SendMessages(const Consensus::Params& params, CNode* pto, bool fSendTrickle
                         vInvWait.push_back(inv);
                         continue;
                     }
+                }
+
+                if (inv.type == MSG_TX) {
+                    LOCK(mempool.cs);
+                    const auto it = mempool.mapTx.find(inv.hash);
+                    if (it != mempool.mapTx.end() && IsPQFormHeldBack(it->GetTx(), params, nNextHeight))
+                        continue;
                 }
 
                 pto->filterInventoryKnown.insert(inv.hash);
