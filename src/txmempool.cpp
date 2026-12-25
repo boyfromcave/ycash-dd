@@ -492,8 +492,12 @@ void CTxMemPool::removeWithoutBranchId(uint32_t nMemPoolBranchId)
 void CTxMemPool::clear()
 {
     LOCK(cs);
-    mapTx.clear();
+    // These hold pointers to the transactions of mapTx.
+    mapRecentlyAddedTx.clear();
+    mapSproutNullifiers.clear();
+    mapSaplingNullifiers.clear();
     mapNextTx.clear();
+    mapTx.clear();
     totalTxSize = 0;
     cachedInnerUsage = 0;
     ++nTransactionsUpdated;
