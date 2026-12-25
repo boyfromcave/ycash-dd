@@ -459,6 +459,8 @@ void CWallet::SeedPQIssued(uint8_t scheme)
             continue;
         if (key.Index() + 1 > next) next = key.Index() + 1;
     }
+    if (IsLocked())
+        return;   // locked during the loop: the next unlock writes the record
     SetPQIssued(scheme, next);
 }
 
@@ -539,9 +541,11 @@ void CWallet::MarkPQKeyUsed(const CPQKeyID& id)
     // also covers a foreign key a wallet stored with its index before that rule, whenever the wallet can read
     // the secret. A locked wallet trusts the stored index (its keys come from its own derivation or an import
     // made while unlocked).
+    // The lock state is read again after the reads. The timer of walletpassphrase locks without cs_wallet;
+    // unlocking needs cs_wallet, held here.
     if (!IsLocked()) {
         CPQKey key;
-        if (!GetPQKey(id, key) || !IsOwnPQKey(key))
+        if ((!GetPQKey(id, key) || !IsOwnPQKey(key)) && !IsLocked())
             return;
     }
     if (!SetPQIssued(id.scheme, index + 1))
@@ -1384,6 +1388,18 @@ bool CWallet::IsSpent(const uint256& hash, unsigned int n) const
         if (mit != mapWallet.end() && mit->second.GetDepthInMainChain() >= 0)
             return true; // Spent
     }
+    // Wallets learn of connected blocks asynchronously (ThreadNotifyWallets). Between a block
+    // that mines one of our spends being connected and the wallet being notified of it, the
+    // spend is in neither the mempool nor (for the wallet) a block, so it reads as conflicted
+    // and the coin as unspent. If the chain's UTXO set no longer holds the coin, it is spent,
+    // unless the coin is an output of a mempool transaction (unconfirmed, so never in the UTXO set).
+    if (range.first != range.second && pcoinsTip != nullptr) {
+        AssertLockHeld(cs_main);
+        CCoins coins;
+        if ((!pcoinsTip->GetCoins(hash, coins) || !coins.IsAvailable(n)) && !mempool.exists(hash)) {
+            return true;
+        }
+    }
     return false;
 }
 
@@ -1425,6 +1441,10 @@ bool CWallet::IsSproutSpent(const uint256& nullifier) const {
             return true; // Spent
         }
     }
+    // As in IsSpent: a known spender mined in a block the wallet is not yet notified of.
+    if (range.first != range.second && pcoinsTip != nullptr && pcoinsTip->GetNullifier(nullifier, SPROUT)) {
+        return true;
+    }
     return false;
 }
 
@@ -1461,6 +1481,10 @@ bool CWallet::IsSaplingSpent(const uint256& nullifier) const {
         if (mit != mapWallet.end() && mit->second.GetDepthInMainChain() >= 0) {
             return true; // Spent
         }
+    }
+    // As in IsSpent: a known spender mined in a block the wallet is not yet notified of.
+    if (range.first != range.second && pcoinsTip != nullptr && pcoinsTip->GetNullifier(nullifier, SAPLING)) {
+        return true;
     }
     return false;
 }
@@ -3843,6 +3867,8 @@ bool CWallet::SetCryptedHDSeed(const uint256& seedFp, const std::vector<unsigned
 HDSeed CWallet::GetHDSeedForRPC() const {
     HDSeed seed;
     if (!pwalletMain->GetHDSeed(seed)) {
+        if (IsLocked())
+            throw JSONRPCError(RPC_WALLET_UNLOCK_NEEDED, "Error: Please enter the wallet passphrase with walletpassphrase first.");
         throw JSONRPCError(RPC_WALLET_ERROR, "HD seed not found");
     }
     return seed;
@@ -6070,9 +6096,11 @@ bool CWallet::CreateTransaction(const vector<CRecipient>& vecSend, CWalletTx& wt
 
                             // Reserve a new key pair from key pool
                             CPubKey vchPubKey;
-                            bool ret;
-                            ret = reservekey.GetReservedKey(vchPubKey);
-                            assert(ret); // should never fail, as we just unlocked
+                            if (!reservekey.GetReservedKey(vchPubKey)) {
+                                // The key pool is empty and the wallet is locked.
+                                strFailReason = _("Keypool ran out, please call keypoolrefill first");
+                                return false;
+                            }
 
                             scriptChange = GetScriptForDestination(vchPubKey.GetID());
                         }
@@ -6494,8 +6522,13 @@ void CWallet::ReserveKeyFromKeyPool(int64_t& nIndex, CKeyPool& keypool)
     {
         LOCK(cs_wallet);
 
-        if (!IsLocked())
-            TopUpKeyPool();
+        if (!IsLocked()) {
+            try {
+                TopUpKeyPool();
+            } catch (const std::runtime_error&) {
+                if (!IsLocked()) throw;   // locked during the top-up: use the keys that are there, as a locked wallet does
+            }
+        }
 
         // Get the oldest key
         if(setKeyPool.empty())

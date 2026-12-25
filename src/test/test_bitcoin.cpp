@@ -27,7 +27,11 @@
 #include "rpc/server.h"
 #include "rpc/register.h"
 
+#include <atomic>
+
 #include <boost/test/unit_test.hpp>
+#include <functional>
+
 #include <boost/thread.hpp>
 #include <sodium.h>
 
@@ -230,7 +234,12 @@ void StartShutdown()
   exit(0);
 }
 
+std::atomic<bool> fTestShutdownRequested(false);   // set by a test of code that ends at shutdown
+
+std::function<void()> testOnShutdownPoll;             // called at each read of it, on the reading thread
+
 bool ShutdownRequested()
 {
-  return false;
+  if (testOnShutdownPoll) testOnShutdownPoll();
+  return fTestShutdownRequested;
 }

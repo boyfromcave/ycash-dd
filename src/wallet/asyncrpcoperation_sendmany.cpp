@@ -117,7 +117,14 @@ AsyncRPCOperation_sendmany::AsyncRPCOperation_sendmany(
 
             isfromzaddr_ = true;
             frompaymentaddress_ = address;
-            spendingkey_ = std::visit(GetSpendingKeyForPaymentAddress(pwalletMain), address).value();
+            const auto spendingKey = std::visit(GetSpendingKeyForPaymentAddress(pwalletMain), address);
+            if (!spendingKey.has_value()) {
+                // The key is there (above), so the wallet is locked: the timer of walletpassphrase takes no cs_wallet.
+                throw JSONRPCError(RPC_WALLET_UNLOCK_NEEDED,
+                    "Error: The wallet was locked before the transaction was built; nothing was sent. "
+                    "Please enter the wallet passphrase with walletpassphrase first.");
+            }
+            spendingkey_ = spendingKey.value();
         } else {
             throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "Invalid from address");
         }
@@ -147,6 +154,7 @@ void AsyncRPCOperation_sendmany::main() {
 
     set_state(OperationStatus::EXECUTING);
     start_execution_clock();
+    SendBegins();
 
     bool success = false;
 
@@ -173,6 +181,10 @@ void AsyncRPCOperation_sendmany::main() {
     } catch (...) {
         set_error_code(-2);
         set_error_message("unknown error");
+    }
+    if (!success && LockedBeforeCommit()) {
+        set_error_code(RPC_WALLET_UNLOCK_NEEDED);
+        set_error_message(LOCKED_BEFORE_COMMIT);
     }
     // After the broadcast, or on any failure (every exception main_impl() throws is caught above).
     unlock_pq_inputs();
@@ -259,6 +271,12 @@ static std::string WithNote(std::string message, const std::string& note)
 bool AsyncRPCOperation_sendmany::main_impl() {
 
     assert(isfromtaddr_ != isfromzaddr_);
+
+    // A block may have connected since the call: select from a wallet that knows it. No lock is held here.
+    WaitForWalletNotified();
+    if (isfromtaddr_) {
+        EnsureWalletIsUnlocked();   // it can lock during the wait; a zaddr's key was read by the constructor
+    }
 
     bool isSingleZaddrOutput = (t_outputs_.size()==0 && z_outputs_.size()==1);
     bool isMultipleZaddrOutput = (t_outputs_.size()==0 && z_outputs_.size()>=1);

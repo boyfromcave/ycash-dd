@@ -233,6 +233,8 @@ BASE_SCRIPTS= [
     'wallet_nullifiers.py',
     'wallet_sapling.py',
     'wallet_sendmany_any_taddr.py',
+    'wallet_spent_notify_lag.py',
+    'wallet_lock_during_send.py',
     'wallet_treestate.py',
     'listtransactions.py',
     'mempool_resurrect_test.py',

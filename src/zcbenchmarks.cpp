@@ -575,7 +575,7 @@ double benchmark_connectblock_slow()
 }
 
 extern UniValue getnewaddress(const UniValue& params, bool fHelp); // in rpcwallet.cpp
-extern UniValue sendtoaddress(const UniValue& params, bool fHelp);
+extern UniValue SendToAddressNoWait(const UniValue& params);
 
 double benchmark_sendtoaddress(CAmount amount)
 {
@@ -587,7 +587,7 @@ double benchmark_sendtoaddress(CAmount amount)
 
     struct timeval tv_start;
     timer_start(tv_start);
-    auto txid = sendtoaddress(params, false);
+    auto txid = SendToAddressNoWait(params);
     return timer_stop(tv_start);
 }
 

@@ -15,6 +15,18 @@
 #include <vector>
 
 /**
+ * The unlock error of a send operation, in one place for every step. The wallet can lock at any moment (the timer of
+ * walletpassphrase takes no cs_wallet), and each step that reads a key has its own error then. main() calls SendBegins(),
+ * and when the operation failed, LockedBeforeCommit(): the wallet is locked now and nothing was committed or handed to a
+ * bundler, so the error is RPC_WALLET_UNLOCK_NEEDED. After CommitBegins() the payment may be out: the operation keeps its
+ * own error, so that nobody is told to send again. The state is the thread's; an operation runs on one thread.
+ */
+void SendBegins();
+void CommitBegins();
+bool LockedBeforeCommit();
+extern const std::string LOCKED_BEFORE_COMMIT;   // the message
+
+/**
  * Sends a given transaction.
  * 
  * If testmode is false, commit the transaction to the wallet, 

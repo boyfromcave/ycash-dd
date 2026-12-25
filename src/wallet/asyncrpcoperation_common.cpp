@@ -20,11 +20,20 @@
 
 extern UniValue signrawtransaction(const UniValue& params, bool fHelp);
 
+static thread_local bool fCommitBegan = false;
+const std::string LOCKED_BEFORE_COMMIT = "Error: The wallet was locked before the transaction was sent; nothing was sent. "
+                                         "Please enter the wallet passphrase with walletpassphrase first.";
+
+void SendBegins() { fCommitBegan = false; }
+void CommitBegins() { fCommitBegan = true; }
+bool LockedBeforeCommit() { return !fCommitBegan && pwalletMain->IsLocked(); }
+
 UniValue SendTransaction(CTransaction& tx, std::optional<std::reference_wrapper<CReserveKey>> reservekey, bool testmode) {
     UniValue o(UniValue::VOBJ);
     // Send the transaction
     if (!testmode) {
         CWalletTx wtx(pwalletMain, tx);
+        CommitBegins();
         if (!pwalletMain->CommitTransaction(wtx, reservekey)) {
             // More details in debug.log
             throw JSONRPCError(RPC_WALLET_ERROR, "SendTransaction: CommitTransaction failed");

@@ -530,6 +530,18 @@ BOOST_AUTO_TEST_CASE(spendable_cents_and_mempool_spender)
     PutToken(*index, a, mine, 10000);
     PutToken(*index, b, mine, 2500);
     PutToken(*index, foreign, CScript() << OP_TRUE, 777);         // not this wallet's
+    {
+        // A token the index assigned is an unspent output of the chain: put a and b in the UTXO set too.
+        // CWallet::IsSpent reads a coin the UTXO set no longer holds as spent (block notification lag),
+        // so a token missing from it would read as spent once the wallet holds a spender of it.
+        LOCK(cs_main);
+        for (const COutPoint& o : {a, b}) {
+            CCoinsModifier c = pcoinsTip->ModifyCoins(o.hash);
+            c->nHeight = 1;
+            c->vout.resize(o.n + 1);
+            c->vout[o.n] = CTxOut(TOKEN_VALUE, mine);
+        }
+    }
     auto cents = [&]() {
         LOCK2(cs_main, wallet->cs_wallet);
         LOCK(mempool.cs);              // lock order (N25), as yed_getbalance: IsSpent reads the mempool

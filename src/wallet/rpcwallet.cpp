@@ -91,6 +91,24 @@ void EnsureWalletIsUnlocked()
         throw JSONRPCError(RPC_WALLET_UNLOCK_NEEDED, "Error: Please enter the wallet passphrase with walletpassphrase first.");
 }
 
+/** The help sentence of every call that waits for the wallet (WaitForWalletNotified). */
+static const std::string HELP_WAITS_FOR_WALLET =
+    "\nRight after a block the call waits until the wallet has processed that block, about a second and at most 3. It\n"
+    "occupies an RPC thread (-rpcthreads) meanwhile: several such calls at once delay other calls.\n";
+
+/**
+ * Call it before a call selects coins or notes, holding no lock (see WaitForWalletNotified). The wallet can lock
+ * during the wait, so that is checked after it. A wallet that is locked already does not wait: it cannot send.
+ */
+static void WaitForWalletBeforeSpend()
+{
+    if (pwalletMain->IsLocked()) {
+        return;
+    }
+    WaitForWalletNotified();
+    EnsureWalletIsUnlocked();
+}
+
 void ThrowIfInitialBlockDownload()
 {
     if (IsInitialBlockDownload(Params().GetConsensus())) {
@@ -522,6 +540,7 @@ static void SendMoney(const CTxDestination &address, CAmount nValue, bool fSubtr
     CRecipient recipient = {scriptPubKey, nValue, fSubtractFeeFromAmount};
     vecSend.push_back(recipient);
     if (!pwalletMain->CreateTransaction(vecSend, wtxNew, reservekey, nFeeRequired, nChangePosRet, strError)) {
+        EnsureWalletIsUnlocked();   // it locked during this call
         if (!fSubtractFeeFromAmount && nValue + nFeeRequired > pwalletMain->GetBalance())
             strError = strprintf("Error: This transaction requires a transaction fee of at least %s because of its amount, complexity, or use of recently received funds!", FormatMoney(nFeeRequired));
         throw JSONRPCError(RPC_WALLET_ERROR, strError);
@@ -529,6 +548,8 @@ static void SendMoney(const CTxDestination &address, CAmount nValue, bool fSubtr
     if (!pwalletMain->CommitTransaction(wtxNew, reservekey))
         throw JSONRPCError(RPC_WALLET_ERROR, "Error: The transaction was rejected! This might happen if some of the coins in your wallet were already spent, such as if you used a copy of the wallet and coins were spent in the copy but not marked as spent here.");
 }
+
+UniValue SendToAddressNoWait(const UniValue& params);
 
 UniValue sendtoaddress(const UniValue& params, bool fHelp)
 {
@@ -541,7 +562,8 @@ UniValue sendtoaddress(const UniValue& params, bool fHelp)
             "\nSend an amount to a given address. The amount is a real and is rounded to the nearest 0.00000001\n"
             "\nOrdinary (ECC) coins only: a post-quantum coin is spent with z_sendmany from its address, which returns the\n"
             "change to it; with too few ECC coins the call is refused, naming the post-quantum value.\n"
-            + HelpRequiringPassphrase() +
+            + HelpRequiringPassphrase()
+            + HELP_WAITS_FOR_WALLET +
             "\nArguments:\n"
             "1. \"zcashaddress\"  (string, required) The Ycash address to send to.\n"
             "2. \"amount\"      (numeric, required) The amount in " + CURRENCY_UNIT + " to send. eg 0.1\n"
@@ -561,6 +583,13 @@ UniValue sendtoaddress(const UniValue& params, bool fHelp)
             + HelpExampleRpc("sendtoaddress", "\"t1M72Sfpbz1BPpXFHz9m3CdqATR44Jvaydd\", 0.1, \"donation\", \"seans outpost\"")
         );
 
+    WaitForWalletBeforeSpend();
+    return SendToAddressNoWait(params);
+}
+
+/** sendtoaddress without the wait, for zcbenchmark, which holds cs_main. */
+UniValue SendToAddressNoWait(const UniValue& params)
+{
     LOCK2(cs_main, pwalletMain->cs_wallet);
 
     KeyIO keyIO(Params());
@@ -1051,6 +1080,7 @@ UniValue sendfrom(const UniValue& params, bool fHelp)
             "The amount is a real and is rounded to the nearest 0.00000001.\n"
             "Ordinary (ECC) coins only, as sendtoaddress."
             + HelpRequiringPassphrase() + "\n"
+            + HELP_WAITS_FOR_WALLET +
             "\nArguments:\n"
             "1. \"fromaccount\"       (string, required) MUST be set to the empty string \"\" to represent the default account. Passing any other string will result in an error.\n"
             "2. \"tozcashaddress\"  (string, required) The Ycash address to send funds to.\n"
@@ -1071,6 +1101,8 @@ UniValue sendfrom(const UniValue& params, bool fHelp)
             "\nAs a json rpc call\n"
             + HelpExampleRpc("sendfrom", "\"tabby\", \"t1M72Sfpbz1BPpXFHz9m3CdqATR44Jvaydd\", 0.01, 6, \"donation\", \"seans outpost\"")
         );
+
+    WaitForWalletBeforeSpend();
 
     LOCK2(cs_main, pwalletMain->cs_wallet);
 
@@ -1120,6 +1152,7 @@ UniValue sendmany(const UniValue& params, bool fHelp)
             "\nOrdinary (ECC) coins only: a post-quantum coin is spent with z_sendmany from its address, which returns the\n"
             "change to it; with too few ECC coins the call is refused, naming the post-quantum value.\n"
             + HelpRequiringPassphrase() + "\n"
+            + HELP_WAITS_FOR_WALLET +
             "\nArguments:\n"
             "1. \"fromaccount\"         (string, required) MUST be set to the empty string \"\" to represent the default account. Passing any other string will result in an error.\n"
             "2. \"amounts\"             (string, required) A json object with addresses and amounts\n"
@@ -1150,6 +1183,8 @@ UniValue sendmany(const UniValue& params, bool fHelp)
             "\nAs a json rpc call\n"
             + HelpExampleRpc("sendmany", "\"\", \"{\\\"t14oHp2v54vfmdgQ3v3SNuQga8JKHTNi2a1\\\":0.01,\\\"t1353tsE8YMTA4EuV7dgUXGjNFf9KpVvKHz\\\":0.02}\", 6, \"testing\"")
         );
+
+    WaitForWalletBeforeSpend();
 
     LOCK2(cs_main, pwalletMain->cs_wallet);
 
@@ -1216,8 +1251,10 @@ UniValue sendmany(const UniValue& params, bool fHelp)
     int nChangePosRet = -1;
     string strFailReason;
     bool fCreated = pwalletMain->CreateTransaction(vecSend, wtx, keyChange, nFeeRequired, nChangePosRet, strFailReason);
-    if (!fCreated)
+    if (!fCreated) {
+        EnsureWalletIsUnlocked();   // it locked during this call
         throw JSONRPCError(RPC_WALLET_INSUFFICIENT_FUNDS, strFailReason);
+    }
     if (!pwalletMain->CommitTransaction(wtx, keyChange))
         throw JSONRPCError(RPC_WALLET_ERROR, "Transaction commit failed");
 
@@ -3074,7 +3111,8 @@ UniValue fundrawtransaction(const UniValue& params, bool fHelp)
                             "Note that all inputs selected must be of standard form and P2SH scripts must be"
                             "in the wallet using importaddress or addmultisigaddress (to calculate fees).\n"
                             "Only pay-to-pubkey, multisig, and P2SH versions thereof are currently supported for watch-only\n"
-                            "\nArguments:\n"
+                            + HELP_WAITS_FOR_WALLET +
+            "\nArguments:\n"
                             "1. \"hexstring\"     (string, required) The hex string of the raw transaction\n"
                             "2. includeWatching (boolean, optional, default false) Also select inputs which are watch only\n"
                             "\nResult:\n"
@@ -3105,6 +3143,8 @@ UniValue fundrawtransaction(const UniValue& params, bool fHelp)
     bool includeWatching = false;
     if (params.size() > 1)
         includeWatching = true;
+
+    WaitForWalletNotified();   // no lock held; the wallet may be locked, as nothing is signed
 
     CMutableTransaction tx(origTx);
     CAmount nFee;
@@ -4446,6 +4486,7 @@ UniValue z_sendmany(const UniValue& params, bool fHelp)
             "\nup to the selected coins less the fee, and a send that would leave change is refused with that amount in the message."
             + strprintf("\nBefore Sapling activates, the maximum number of zaddr outputs is %d due to transaction size limits.\n", Z_SENDMANY_MAX_ZADDR_OUTPUTS_BEFORE_SAPLING)
             + HelpRequiringPassphrase() + "\n"
+            + HELP_WAITS_FOR_WALLET +
             "\nArguments:\n"
             "1. \"fromaddress\"         (string, required) The transparent (ECC or post-quantum) or shielded address to send the funds from.\n"
             "                           The following special strings are also accepted:\n"
@@ -4467,6 +4508,8 @@ UniValue z_sendmany(const UniValue& params, bool fHelp)
             + HelpExampleCli("z_sendmany", "\"ANY_TADDR\" '[{\"address\": \"t1M72Sfpbz1BPpXFHz9m3CdqATR44Jvaydd\", \"amount\": 2.0}]'")
             + HelpExampleRpc("z_sendmany", "\"t1M72Sfpbz1BPpXFHz9m3CdqATR44Jvaydd\", [{\"address\": \"ztfaW34Gj9FrnGUEf833ywDVL62NWXBM81u6EQnM6VR45eYnXhwztecW1SjxA7JrmAXKJhxhj3vDNEpVCQoSvVoSpmbhtjf\", \"amount\": 5.0}]")
         );
+
+    WaitForWalletBeforeSpend();
 
     LOCK2(cs_main, pwalletMain->cs_wallet);
 
@@ -5030,6 +5073,7 @@ UniValue z_shieldcoinbase(const UniValue& params, bool fHelp)
             "\ntransaction size of "
             + strprintf("%d bytes before Sapling, and %d bytes once Sapling activates.", MAX_TX_SIZE_BEFORE_SAPLING, MAX_TX_SIZE_AFTER_SAPLING)
             + HelpRequiringPassphrase() + "\n"
+            + HELP_WAITS_FOR_WALLET +
             "\nArguments:\n"
             "1. \"fromaddress\"         (string, required) The address is a taddr or \"*\" for all ECC taddrs belonging to the wallet.\n"
             "                         A post-quantum address shields its own mature coinbase (mining rewards) to one Sapling\n"
@@ -5054,6 +5098,8 @@ UniValue z_shieldcoinbase(const UniValue& params, bool fHelp)
             + HelpExampleCli("z_shieldcoinbase", "\"t1M72Sfpbz1BPpXFHz9m3CdqATR44Jvaydd\" \"ztfaW34Gj9FrnGUEf833ywDVL62NWXBM81u6EQnM6VR45eYnXhwztecW1SjxA7JrmAXKJhxhj3vDNEpVCQoSvVoSpmbhtjf\"")
             + HelpExampleRpc("z_shieldcoinbase", "\"t1M72Sfpbz1BPpXFHz9m3CdqATR44Jvaydd\", \"ztfaW34Gj9FrnGUEf833ywDVL62NWXBM81u6EQnM6VR45eYnXhwztecW1SjxA7JrmAXKJhxhj3vDNEpVCQoSvVoSpmbhtjf\"")
         );
+
+    WaitForWalletBeforeSpend();
 
     LOCK2(cs_main, pwalletMain->cs_wallet);
 
@@ -5270,6 +5316,7 @@ UniValue z_mergetoaddress(const UniValue& params, bool fHelp)
             + "\nstandard signature-operation limit); the fee of such a merge is priced on its size (the default is raised to it,"
             + "\nan explicit fee below it is refused)."
             + HelpRequiringPassphrase() + "\n"
+            + HELP_WAITS_FOR_WALLET +
             "\nArguments:\n"
             "1. fromaddresses         (array, required) A JSON array with addresses.\n"
             "                         The following special strings are accepted inside the array:\n"
@@ -5307,6 +5354,8 @@ UniValue z_mergetoaddress(const UniValue& params, bool fHelp)
             + HelpExampleCli("z_mergetoaddress", "'[\"ANY_SAPLING\", \"t1M72Sfpbz1BPpXFHz9m3CdqATR44Jvaydd\"]' ztestsapling19rnyu293v44f0kvtmszhx35lpdug574twc0lwyf4s7w0umtkrdq5nfcauxrxcyfmh3m7slemqsj")
             + HelpExampleRpc("z_mergetoaddress", "[\"ANY_SAPLING\", \"t1M72Sfpbz1BPpXFHz9m3CdqATR44Jvaydd\"], \"ztestsapling19rnyu293v44f0kvtmszhx35lpdug574twc0lwyf4s7w0umtkrdq5nfcauxrxcyfmh3m7slemqsj\"")
         );
+
+    WaitForWalletBeforeSpend();
 
     LOCK2(cs_main, pwalletMain->cs_wallet);
 
@@ -5609,7 +5658,10 @@ UniValue z_mergetoaddress(const UniValue& params, bool fHelp)
                     estimatedTxSize += increase;
                     auto zaddr = entry.address;
                     SproutSpendingKey zkey;
-                    pwalletMain->GetSproutSpendingKey(zaddr, zkey);
+                    if (!pwalletMain->GetSproutSpendingKey(zaddr, zkey)) {
+                        EnsureWalletIsUnlocked();   // it locked during this call
+                        throw JSONRPCError(RPC_INVALID_PARAMETER, "Could not find spending key for payment address.");
+                    }
                     sproutNoteInputs.emplace_back(entry.jsop, entry.note, nValue, zkey);
                     mergedNoteValue += nValue;
                 }
@@ -5633,6 +5685,7 @@ UniValue z_mergetoaddress(const UniValue& params, bool fHelp)
                     estimatedTxSize += increase;
                     libzcash::SaplingExtendedSpendingKey extsk;
                     if (!pwalletMain->GetSaplingExtendedSpendingKey(entry.address, extsk)) {
+                        EnsureWalletIsUnlocked();   // it locked during this call
                         throw JSONRPCError(RPC_INVALID_PARAMETER, "Could not find spending key for payment address.");
                     }
                     saplingNoteInputs.emplace_back(entry.op, entry.note, nValue, extsk.expsk);

@@ -1,4 +1,5 @@
 // Copyright (c) 2017 The Zcash developers
+// Copyright (c) 2026 The Ycash developers
 // Distributed under the MIT software license, see the accompanying
 // file COPYING or https://www.opensource.org/licenses/mit-license.php .
 
@@ -112,6 +113,7 @@ void AsyncRPCOperation_shieldcoinbase::main() {
 
     set_state(OperationStatus::EXECUTING);
     start_execution_clock();
+    SendBegins();
 
     bool success = false;
 
@@ -138,6 +140,10 @@ void AsyncRPCOperation_shieldcoinbase::main() {
     } catch (...) {
         set_error_code(-2);
         set_error_message("unknown error");
+    }
+    if (!success && LockedBeforeCommit()) {
+        set_error_code(RPC_WALLET_UNLOCK_NEEDED);
+        set_error_message(LOCKED_BEFORE_COMMIT);
     }
 
 #ifdef ENABLE_MINING
