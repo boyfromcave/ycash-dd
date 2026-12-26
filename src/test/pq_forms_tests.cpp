@@ -265,7 +265,7 @@ BOOST_AUTO_TEST_CASE(multisig_call_arguments)
 // A spend the pool holds and the next block's relay rule refuses: no inv, no answer to mempool, no answer to getdata.
 BOOST_AUTO_TEST_CASE(held_back_transaction_is_not_announced)
 {
-    // With every switch of the forms off: this relay rule asks the consensus rule's switch, as on ycash6.
+    // With every switch of the forms off: this relay rule asks the consensus rule's switch, as on the 6.x node line.
     BOOST_CHECK(!PQMultisigFormsBuilt() && !pq::BonsaiBuilt() && PQMultisigBuilt());
     for (auto idx : {Consensus::UPGRADE_OVERWINTER, Consensus::UPGRADE_SAPLING, Consensus::UPGRADE_PQREADY}) UpdateNetworkUpgradeParameters(idx, 1);
     LOCK(cs_main);

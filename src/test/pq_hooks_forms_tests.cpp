@@ -885,7 +885,7 @@ BOOST_AUTO_TEST_CASE(not_mine_and_not_signed_by_one_key)
 }
 
 // The announcement test of SendMessages. An id is judged when it is about to go out, once for a peer: not while it
-// waits for the trickle pass (as ycash6 main.cpp, the loop over setInventoryTxToSend). A held-back id is sent on no
+// waits for the trickle pass (as the 6.x node line's main.cpp, the loop over setInventoryTxToSend). A held-back id is sent on no
 // kind of pass, leaves the queue and is not marked as known, so the same peer is told once the height is reached.
 BOOST_AUTO_TEST_CASE(held_back_inv_is_judged_once)
 {
@@ -1184,7 +1184,7 @@ BOOST_AUTO_TEST_CASE(rpc_transparent_pool_deltas)
 
 // The scheme 3 amount of a record. Nothing on this line adds to it, so the running bound of ApplyBlock cannot be
 // reached through it; a parent that holds one out of range is refused, and one in range is carried on unchanged.
-// A stored record with such an amount (written by a ycash6 node) is read: the amount is part of transparent_pq and
+// A stored record with such an amount (written by a 6.x line node) is read: the amount is part of transparent_pq and
 // has no row in pq_by_scheme.
 BOOST_AUTO_TEST_CASE(value_pool_scheme_3_amount)
 {
