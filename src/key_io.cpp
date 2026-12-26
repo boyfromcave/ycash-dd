@@ -14,6 +14,7 @@
 
 #include "chainparams.h"
 #include "crypto/pq/scheme.h"
+#include "script/pqmultisig.h"
 
 #include <assert.h>
 #include <string.h>
@@ -39,6 +40,36 @@ const PQAddressVersions& PlainPQAddressVersions(const std::string& networkID)
     if (networkID == "regtest") return regtest;
     return none;
 }
+
+std::vector<unsigned char> PQMultisigAddressVersion(const std::string& networkID)
+{
+    if (networkID == "main") return {0x4D, 0xDD, 0x99};
+    if (networkID == "test") return {0x4F, 0x65, 0xAE};
+    if (networkID == "regtest") return {0x4C, 0x55, 0x84};
+    return {};
+}
+
+namespace {
+std::vector<unsigned char> MultisigVersionIfBuilt(const CChainParams& chain)
+{
+    return PQMultisigFormsBuilt() ? PQMultisigAddressVersion(chain.NetworkIDString()) : std::vector<unsigned char>();
+}
+
+std::string EncodeVersionedHash(const std::vector<unsigned char>& version, const uint256& hash)
+{
+    if (version.empty()) return {};
+    std::vector<unsigned char> data = version;
+    data.insert(data.end(), hash.begin(), hash.end());
+    return EncodeBase58Check(data);
+}
+
+bool DecodeVersionedHash(const std::vector<unsigned char>& data, const std::vector<unsigned char>& version, uint256& hash)
+{
+    if (version.empty() || data.size() != version.size() + 32 || !std::equal(version.begin(), version.end(), data.begin())) return false;
+    hash = uint256(std::vector<unsigned char>(data.begin() + version.size(), data.end()));
+    return true;
+}
+} // namespace
 
 std::string EncodePQAddress(const CPQKeyID& id, const PQAddressVersions& versions)
 {
@@ -116,6 +147,14 @@ public:
         const CChainParams* chain = dynamic_cast<const CChainParams*>(&keyConstants);
         if (!chain) return {};
         return EncodePQAddress(id, PlainPQAddressVersions(chain->NetworkIDString()));
+    }
+
+    // "sqk…"/"tqk…"/"rqk…"; "" while !PQMultisigFormsBuilt(), for an unknown network or a scheme but 0x02.
+    std::string operator()(const CPQMultisigID& id) const
+    {
+        const CChainParams* chain = dynamic_cast<const CChainParams*>(&keyConstants);
+        if (!chain || id.scheme != pq::SCHEME_FN_DSA_512) return {};
+        return EncodeVersionedHash(MultisigVersionIfBuilt(*chain), id.hash);
     }
 
     std::string operator()(const CNoDestination& no) const { return {}; }
@@ -268,6 +307,11 @@ CTxDestination KeyIO::DecodeDestination(const std::string& str)
         if (chain && DecodePQAddressData(data, PlainPQAddressVersions(chain->NetworkIDString()), pq)) {
             return pq;
         }
+        // Falcon multisig ("sqk…"): the same length, a version of its own. Nothing while the node has not built the form.
+        uint256 policyHash;
+        if (chain && DecodeVersionedHash(data, MultisigVersionIfBuilt(*chain), policyHash)) {
+            return CPQMultisigID(pq::SCHEME_FN_DSA_512, policyHash);
+        }
     }
     return CNoDestination();
 };
@@ -284,7 +328,7 @@ CKey KeyIO::DecodeSecret(const std::string& str)
             key.Set(data.begin() + privkey_prefix.size(), data.begin() + privkey_prefix.size() + 32, compressed);
         }
     }
-    memory_cleanse(data.data(), data.size());
+    if (!data.empty()) memory_cleanse(data.data(), data.size());
     return key;
 }
 
@@ -422,7 +466,7 @@ T1 DecodeAny(
         }
     }
 
-    memory_cleanse(data.data(), data.size());
+    if (!data.empty()) memory_cleanse(data.data(), data.size());
     return libzcash::InvalidEncoding();
 }
 
@@ -494,7 +538,7 @@ libzcash::SaplingIncomingViewingKey KeyIO::DecodeIVK(const std::string& str)
         }
     }
 
-    memory_cleanse(data.data(), data.size());
+    if (!data.empty()) memory_cleanse(data.data(), data.size());
     libzcash::SaplingIncomingViewingKey ret;
     ret.SetNull();
     return ret;

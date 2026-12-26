@@ -6,6 +6,8 @@
 
 #include "script.h"
 
+#include "script/pqmultisig.h"
+
 #include "hash.h"
 
 #include "tinyformat.h"
@@ -256,6 +258,12 @@ static bool IsPQPKHForIndex(const CScript& s)
     return s.size() == 35 && s[0] == 0x20 && (s[33] == OP_1 || s[33] == OP_2) && s[34] == OP_CHECKPQSIG;
 }
 
+// insightexplorer: 0x20 <policyHash:32> OP_2 OP_CHECKPQMULTISIG, the TX_PQMULTISIG shape. Index only, as above.
+static bool IsPQMultisigForIndex(const CScript& s)
+{
+    return PQMultisigFormsBuilt() && s.size() == 35 && s[0] == 0x20 && s[33] == OP_2 && s[34] == OP_CHECKPQMULTISIG;
+}
+
 // insightexplorer
 CScript::ScriptType CScript::GetType() const
 {
@@ -265,6 +273,8 @@ CScript::ScriptType CScript::GetType() const
         return CScript::P2SH;
     if (IsPQPKHForIndex(*this))
         return CScript::P2PQPKH;
+    if (IsPQMultisigForIndex(*this))
+        return CScript::P2PQMULTISIG;
     // We don't know this script type
     return CScript::UNKNOWN;
 }
@@ -278,9 +288,10 @@ uint160 CScript::AddressHash() const
         start = 3;
     else if (this->IsPayToScriptHash())
         start = 2;
-    else if (IsPQPKHForIndex(*this)) {
+    else if (IsPQPKHForIndex(*this) || IsPQMultisigForIndex(*this)) {
         // A post-quantum key hash is 32 bytes and the index key 20: index it by Hash160(scheme || keyHash), the
-        // scheme byte being OP_1 / OP_2 - OP_RESERVED.
+        // scheme byte being OP_1 / OP_2 - OP_RESERVED. A multisig the same way, Hash160(0x02 || policyHash),
+        // under its own type.
         unsigned char id[33];
         id[0] = (*this)[33] - OP_RESERVED;
         std::copy(this->begin() + 1, this->begin() + 33, id + 1);

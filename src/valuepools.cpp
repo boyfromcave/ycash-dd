@@ -10,6 +10,7 @@
 #include "dbwrapper.h"
 #include "main.h"
 #include "rpc/server.h"
+#include "script/pqmultisig.h"
 #include "script/script.h"
 #include "script/standard.h"
 #include "ui_interface.h"
@@ -187,6 +188,11 @@ ScriptClass ClassifyTransparentScript(const CScript& s)
         c.pqScheme = (uint8_t)CScript::DecodeOP_N((opcodetype)s[33]);
         return c;
     }
+    uint256 policyHash;
+    if (MatchPQMultisig(s, policyHash)) {
+        c.cls = PoolClass::PQ_MULTISIG;
+        return c;
+    }
     // TX_PQCHANNEL starts with OP_IF; the matcher rebuilds and compares.
     if (!s.empty() && s[0] == OP_IF) {
         PQChannelParams cp;
@@ -215,7 +221,7 @@ ScriptClass ClassifyTransparentScript(const CScript& s)
 
 bool Record::IsSane() const
 {
-    for (CAmount v : {transparent, pq1, pq2, channel, vault, intent, vaultYed, intentYed}) {
+    for (CAmount v : {transparent, pq1, pq2, pq3, multisig, channel, vault, intent, vaultYed, intentYed}) {
         if (!MoneyRange(v)) return false;
     }
     return vaultYed <= vault && intentYed <= intent && MoneyRange(TransparentECC());
@@ -223,7 +229,7 @@ bool Record::IsSane() const
 
 bool Record::operator==(const Record& o) const
 {
-    return transparent == o.transparent && pq1 == o.pq1 && pq2 == o.pq2 && channel == o.channel &&
+    return transparent == o.transparent && pq1 == o.pq1 && pq2 == o.pq2 && pq3 == o.pq3 && multisig == o.multisig && channel == o.channel &&
            vault == o.vault && intent == o.intent && vaultYed == o.vaultYed && intentYed == o.intentYed;
 }
 
@@ -235,6 +241,9 @@ void AddOutput(Record& r, const CTxOut& out, int sign)
     switch (c.cls) {
         case PoolClass::TRANSPARENT_PQ:
             if (c.pqScheme == 1) r.pq1 += v; else r.pq2 += v;
+            break;
+        case PoolClass::PQ_MULTISIG:
+            r.multisig += v;
             break;
         case PoolClass::PQ_CHANNEL:
             r.channel += v;
@@ -257,7 +266,7 @@ namespace {
 //! overflow, whatever the undo data or a parent record read from disk holds.
 bool Bounded(const Record& r)
 {
-    for (CAmount v : {r.transparent, r.pq1, r.pq2, r.channel, r.vault, r.intent, r.vaultYed, r.intentYed}) {
+    for (CAmount v : {r.transparent, r.pq1, r.pq2, r.pq3, r.multisig, r.channel, r.vault, r.intent, r.vaultYed, r.intentYed}) {
         if (v < -MAX_MONEY || v > MAX_MONEY) return false;
     }
     return true;
@@ -308,8 +317,8 @@ bool ApplyBlock(const Record& parent, const CBlock& block, const CBlockUndo& blo
         return false;
     }
     if (!r.IsSane()) {
-        err = strprintf("a total leaves its range (transparent %d, pq %d+%d, channel %d, vault %d (YED %d), intent %d (YED %d))",
-                        r.transparent, r.pq1, r.pq2, r.channel, r.vault, r.vaultYed, r.intent, r.intentYed);
+        err = strprintf("a total leaves its range (transparent %d, pq %d+%d+%d, multisig %d, channel %d, vault %d (YED %d), intent %d (YED %d))",
+                        r.transparent, r.pq1, r.pq2, r.pq3, r.multisig, r.channel, r.vault, r.vaultYed, r.intent, r.intentYed);
         return false;
     }
     out = r;
@@ -574,6 +583,11 @@ UniValue TransparentPoolsToJSON(const CBlockIndex* pindex, bool withDelta)
     };
     UniValue arr(UniValue::VARR);
     for (const Pool& p : pools) arr.push_back(Entry(withId("id", p.id), value(p.f), delta(p.f)));
+    // Last, so that the entries before it keep their place. Absent while the node has not built the form.
+    if (PQMultisigFormsBuilt()) {
+        CAmount (*f)(const Record&) = [](const Record& x) { return x.multisig; };
+        arr.push_back(Entry(withId("id", "pq_multisig"), value(f), delta(f)));
+    }
     result.pushKV("pools", arr);
 
     // Both schemes always, in the wallet's order (rpcwallet.cpp PQ_BALANCE_SCHEMES).

@@ -615,6 +615,7 @@ public:
         P2PKH = 1,
         P2SH = 2,
         P2PQPKH = 3, //!< TX_PQPKH (quantum spec §2.1); index-only, no consensus meaning (D-Q-20 SQ task)
+        P2PQMULTISIG = 4, //!< TX_PQMULTISIG, key Hash160(0x02 || policyHash); index-only (5 on the 6.x line, which has P2PK)
     };
     bool IsPayToPublicKeyHash() const;
     bool IsPayToScriptHash() const;

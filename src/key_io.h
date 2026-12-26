@@ -35,6 +35,11 @@ std::string EncodePQAddress(const CPQKeyID& id, const PQAddressVersions& version
 bool DecodePQAddressData(const std::vector<unsigned char>& data, const PQAddressVersions& versions, CPQKeyID& id);
 bool DecodePQAddress(const std::string& str, const PQAddressVersions& versions, CPQKeyID& id);
 
+/** The Falcon multisig address version of a network ID: main 4ddd99 "sqk…", test 4f65ae "tqk…", regtest 4c5584
+ *  "rqk…"; empty for any other network. Base58Check(version || policyHash), 53 characters. Plain YEC only. KeyIO
+ *  encodes and decodes it only where PQMultisigFormsBuilt(). */
+std::vector<unsigned char> PQMultisigAddressVersion(const std::string& networkID);
+
 /** The pre-D-9 form (2-byte version || scheme || keyHash: "sq…"/"tq…"/"rq…" plain, "yb…"/"yt…"/"yr…" YED),
  *  never produced and never accepted as input. Only the wallet reads it, to load an address-book record
  *  written before D-9 and to check a key-dump line from before it. */

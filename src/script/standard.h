@@ -60,6 +60,26 @@ struct CPQKeyID
 };
 
 /**
+ * A Falcon multisig policy's id, the TX_PQMULTISIG destination (script/pqmultisig.h): the scheme byte of its keys
+ * (0x02) and policyHash. A type of its own, so that no code takes a policy hash for a key hash.
+ */
+struct CPQMultisigID
+{
+    uint8_t scheme = 0;
+    uint256 hash;
+
+    CPQMultisigID() {}
+    CPQMultisigID(uint8_t schemeIn, const uint256& hashIn) : scheme(schemeIn), hash(hashIn) {}
+
+    friend bool operator==(const CPQMultisigID& a, const CPQMultisigID& b) { return a.scheme == b.scheme && a.hash == b.hash; }
+    friend bool operator!=(const CPQMultisigID& a, const CPQMultisigID& b) { return !(a == b); }
+    friend bool operator<(const CPQMultisigID& a, const CPQMultisigID& b)
+    {
+        return a.scheme < b.scheme || (a.scheme == b.scheme && a.hash < b.hash);
+    }
+};
+
+/**
  * Default setting for nMaxDatacarrierBytes. 80 bytes of data, +1 for OP_RETURN,
  * +2 for the pushdata opcodes.
  */
@@ -103,6 +123,9 @@ enum txnouttype
     // The hybrid payment channel (quantum spec D-Q-19): a post-quantum client and a secp256k1 server
     // (cooperative), or the client alone after refundHeight; standard only where UPGRADE_PQREADY is active.
     TX_PQCHANNEL,
+    // Falcon multisig <policyHash:32> OP_2 OP_CHECKPQMULTISIG (script/pqmultisig.h). Matched only where
+    // PQMultisigFormsBuilt(); standard only where the feature is usable at the next block (IsStandardTx).
+    TX_PQMULTISIG,
 };
 
 class CNoDestination {
@@ -118,9 +141,10 @@ public:
  *  * CKeyID: TX_PUBKEYHASH destination
  *  * CScriptID: TX_SCRIPTHASH destination
  *  * CPQKeyID: TX_PQPKH destination (no plain-YEC address encoding; EncodeDestination returns "")
+ *  * CPQMultisigID: TX_PQMULTISIG destination. No decoder and no Solver gives one while !PQMultisigFormsBuilt()
  *  A CTxDestination is the internal data type encoded in a bitcoin address
  */
-typedef std::variant<CNoDestination, CKeyID, CScriptID, CPQKeyID> CTxDestination;
+typedef std::variant<CNoDestination, CKeyID, CScriptID, CPQKeyID, CPQMultisigID> CTxDestination;
 
 /** Check whether a CTxDestination is a CNoDestination. */
 bool IsValidDestination(const CTxDestination& dest);
@@ -199,6 +223,11 @@ struct PQChannelParams
 };
 /** The channel script; empty when a field is out of range. */
 CScript GetScriptForPQChannel(const CPQKeyID& client, const CPubKey& server, int64_t refundHeight);
+
+/** Exactly 0x20 <policyHash:32> OP_2 OP_CHECKPQMULTISIG, 35 bytes. False while !PQMultisigFormsBuilt(). */
+bool MatchPQMultisig(const CScript& script, uint256& policyHash);
+/** The TX_PQMULTISIG script; empty unless the scheme is 0x02. Does not ask PQMultisigFormsBuilt(). */
+CScript GetScriptForPQMultisig(const CPQMultisigID& id);
 /** Exact match (rebuild and compare): true and the fields when `script` is a TX_PQCHANNEL. */
 bool MatchPQChannel(const CScript& script, PQChannelParams& out);
 

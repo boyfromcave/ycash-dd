@@ -6348,6 +6348,17 @@ bool static AlreadyHave(const CInv& inv) EXCLUSIVE_LOCKS_REQUIRED(cs_main)
     return true;
 }
 
+/**
+ * A transaction that the mempool would refuse for the next block as "not yet" (PQFeatureRelayRefusal) is neither
+ * announced nor sent to a peer. The pool can hold one after a reorganisation to below the first-use height, when
+ * peers that refuse it may be connected again.
+ */
+static bool IsPQFormHeldBack(const CTransaction& tx, const Consensus::Params& params, int nNextBlockHeight)
+{
+    AssertLockHeld(cs_main);
+    return PQFeatureRelayRefusal(tx, *pcoinsTip, mempool, params, nNextBlockHeight).has_value();
+}
+
 void static ProcessGetData(CNode* pfrom, const Consensus::Params& consensusParams)
 {
     int currentHeight = GetHeight();
@@ -6467,8 +6478,20 @@ void static ProcessGetData(CNode* pfrom, const Consensus::Params& consensusParam
                 if (isInMempool) {
                     isExpiringSoon = IsExpiringSoonTx(tx, currentHeight + 1);
                 }
+                // One that has left the mempool can still be in the relay store, which keeps it serialized: it is read
+                // back only while a feature waits, as nothing is held back otherwise.
+                bool haveTx = isInMempool;
+                if (!isInMempool && AnyPQFeatureWaits(consensusParams, currentHeight + 1)) {
+                    LOCK(cs_mapRelay);
+                    const auto mi = mapRelay.find(inv);
+                    if (inv.type == MSG_TX && mi != mapRelay.end()) {
+                        CDataStream(mi->second) >> tx;
+                        haveTx = true;
+                    }
+                }
+                const bool isHeldBack = haveTx && IsPQFormHeldBack(tx, consensusParams, currentHeight + 1);
 
-                if (!isExpiringSoon) {
+                if (!isExpiringSoon && !isHeldBack) {
                     // Send stream from relay memory
                     {
                         LOCK(cs_mapRelay);
@@ -7318,7 +7341,7 @@ bool static ProcessMessage(const CChainParams& chainparams, CNode* pfrom, string
         for (uint256& hash : vtxid) {
             CTransaction tx;
             bool fInMemPool = mempool.lookup(hash, tx);
-            if (fInMemPool && IsExpiringSoonTx(tx, currentHeight + 1)) {
+            if (fInMemPool && (IsExpiringSoonTx(tx, currentHeight + 1) || IsPQFormHeldBack(tx, chainparams.GetConsensus(), currentHeight + 1))) {
                 continue;
             }
 
@@ -7822,6 +7845,9 @@ bool SendMessages(const Consensus::Params& params, CNode* pto, bool fSendTrickle
         //
         vector<CInv> vInv;
         vector<CInv> vInvWait;
+        // The ids this pass sends. The held-back test is asked once per id, when the id is about to go out, and
+        // between two holds of cs_inventory: a wallet send queues its inv while it holds mempool.cs.
+        vector<CInv> vInvNow;
         {
             LOCK(pto->cs_inventory);
             // Avoid possibly adding to pto->filterInventoryKnown after it has been reset in CloseSocketDisconnect.
@@ -7855,6 +7881,30 @@ bool SendMessages(const Consensus::Params& params, CNode* pto, bool fSendTrickle
                     }
                 }
 
+                vInvNow.push_back(inv);
+            }
+            pto->vInventoryToSend = vInvWait;
+        }
+        std::set<uint256> setHeldBack;
+        for (const CInv& inv : vInvNow) {
+            if (inv.type != MSG_TX) continue;
+            LOCK(mempool.cs);
+            const auto it = mempool.mapTx.find(inv.hash);
+            if (it != mempool.mapTx.end() && IsPQFormHeldBack(it->GetTx(), params, chainActive.Height() + 1))
+                setHeldBack.insert(inv.hash);
+        }
+        {
+            LOCK(pto->cs_inventory);
+            // As above.
+            if (pto->fDisconnect) {
+                return true;
+            }
+            for (const CInv& inv : vInvNow)
+            {
+                // A held-back id is dropped: not sent, not marked as known. The second of two equal ids is known.
+                if (inv.type == MSG_TX && (setHeldBack.count(inv.hash) || pto->filterInventoryKnown.contains(inv.hash)))
+                    continue;
+
                 pto->filterInventoryKnown.insert(inv.hash);
 
                 vInv.push_back(inv);
@@ -7864,7 +7914,6 @@ bool SendMessages(const Consensus::Params& params, CNode* pto, bool fSendTrickle
                     vInv.clear();
                 }
             }
-            pto->vInventoryToSend = vInvWait;
         }
         if (!vInv.empty())
             pto->PushMessage("inv", vInv);

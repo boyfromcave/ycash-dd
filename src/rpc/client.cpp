@@ -223,6 +223,16 @@ static const CRPCConvertParam vRPCConvertParams[] =
     { "yed_signattestation", 0 },
     { "yed_signattestation", 1 },
     { "yed_signattestation", 2 },
+    // Falcon multisig
+    { "pqmultisig_create", 0 },     // k
+    { "pqmultisig_create", 1 },     // keys
+    { "pqmultisig_import", 2 },     // rescan
+    { "pqmultisig_import", 3 },     // startheight
+    { "pqmultisig_import", 4 },     // keysearch
+    { "pqmultisig_newtx", 1 },      // outputs
+    { "pqmultisig_newtx", 2 },      // options
+    { "pqmultisig_combine", 0 },    // containers
+    { "pqmultisig_finalize", 1 },   // send
     { "z_sendmany", 1},
     { "z_sendmany", 2},
     { "z_sendmany", 3},

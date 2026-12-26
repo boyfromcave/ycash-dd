@@ -111,6 +111,7 @@ BITCOIN_TESTS =\
   test/rpc_tests.cpp \
   test/sanity_tests.cpp \
   test/pq_features_tests.cpp \
+  test/pq_forms_tests.cpp \
   test/pq_bonsai_tests.cpp \
   test/pq_combined_tests.cpp \
   test/pq_multisig_container_tests.cpp \
@@ -206,6 +207,7 @@ noinst_PROGRAMS += test/test_pq_hooks
 test_test_pq_hooks_SOURCES = \
   test/pq_hooks_forced.cpp \
   test/pq_hooks_forced.h \
+  test/pq_hooks_forms_tests.cpp \
   test/pq_hooks_tests.cpp \
   test/test_bitcoin.cpp \
   test/test_bitcoin.h
