@@ -447,8 +447,8 @@ disconnected at its next message, a new connection is refused as obsolete. (2703
 270200.
 
 **After a reorganisation to a tip below `H_U - 1`** older peers can connect again. A mempool may still hold new-form transactions.
-They must then be neither mined nor announced: older peers refuse them and may score this node. This build has no such transaction and
-no such rule: the rule comes with the relay hooks, before any feature is built.
+They must then be neither mined nor announced: older peers refuse them and may score this node. This build has the rule: such a
+transaction is neither announced nor put in a template (`PQFeatureRelayRefusal`).
 
 **The fast testnet's first-use height is 543,210**, set at the 6.25.0-beta7 cut (`src/chainparams.cpp`, the same as ycash6's):
 its peer minimum 270400 starts at tip 543,209. `qa/yellowback-release-heights.sh` refuses a release without it (rule R12).
@@ -462,7 +462,7 @@ post-quantum features requires PQREADY active at or below it`, and a schedule wh
 advertises. The first-use height is not recorded in the block database.
 
 What a client reads is `getblockchaininfo.pqfeatures` (doc/yellowback-rpc.md). Test: `qa/rpc-tests/pq_features_peer_minimum.py` and
-`src/test/pq_features_tests.cpp`. Not tested: anything that needs a built feature.
+`src/test/pq_features_tests.cpp`.
 
 ### Shared signatures
 
