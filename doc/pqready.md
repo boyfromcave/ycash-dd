@@ -447,8 +447,8 @@ disconnected at its next message, a new connection is refused as obsolete. (2703
 270200.
 
 **After a reorganisation to a tip below `H_U - 1`** older peers can connect again. A mempool may still hold new-form transactions.
-They must then be neither mined nor announced: older peers refuse them and may score this node. This build has no such transaction and
-no such rule: the rule comes with the relay hooks, before any feature is built.
+They must then be neither mined nor announced: older peers refuse them and may score this node. This build has the rule: such a
+transaction is neither announced nor put in a template (`PQFeatureRelayRefusal`).
 
 **The fast testnet's first-use height is 543,210**, set at the 6.25.0-beta7 cut (`src/chainparams.cpp`, the same as ycash6's):
 its peer minimum 270400 starts at tip 543,209. `qa/yellowback-release-heights.sh` refuses a release without it (rule R12).
@@ -462,15 +462,35 @@ post-quantum features requires PQREADY active at or below it`, and a schedule wh
 advertises. The first-use height is not recorded in the block database.
 
 What a client reads is `getblockchaininfo.pqfeatures` (doc/yellowback-rpc.md). Test: `qa/rpc-tests/pq_features_peer_minimum.py` and
-`src/test/pq_features_tests.cpp`. Not tested: anything that needs a built feature.
+`src/test/pq_features_tests.cpp`.
 
 ### Shared signatures
 
-Not in this build yet.
+The consensus rule only (`PQSharedBuilt()`, `src/script/pqshared.cpp`). A group is the inputs of one transaction that
+spend `TX_PQPKH` coins of one script: the lowest carries the signature, every other has an empty scriptSig
+(`ComputePQShared`). `VerifyScript` runs `PQSharedPrecheck` first, under `SCRIPT_VERIFY_PQ`: valid in a block from PQREADY's
+height (`PQFeature::SHARED`), with no script flag of its own. Below the first-use height the mempool refuses a transaction
+with a group (`pq-shared-signature-not-yet`, `PQFeatureRelayRefusal`), and it is neither announced nor put in a template; on
+the fast testnet it is usable from 543,210.
+
+Not built: the wallet does not make a group. `SignPQSharedGroups` (`src/script/pqsharedsign.cpp`) refuses and nothing calls
+it; `-pqsharesigs` is in the help (`src/init.cpp`) but not read. Tests: `src/test/pq_shared_tests.cpp`,
+`src/test/pq_hooks_tests.cpp`, `src/test/pq_features_tests.cpp`, `qa/rpc-tests/pq_shared_blocks.py`.
 
 ### Falcon multisig
 
-Not in this build yet.
+The consensus rule only (`PQMultisigBuilt()` true, `PQMultisigFormsBuilt()` false, `src/script/pqmultisig.cpp`).
+`OP_CHECKPQMULTISIG` (0xc3) checks k of n Falcon signatures, 1 <= k <= n <= 16, against a policy committed by its hash
+(`EvalPQMultisig`). It needs `SCRIPT_VERIFY_PQ` (else `SCRIPT_ERR_BAD_OPCODE`) and `SCRIPT_VERIFY_PQ_FALCON` (else
+`SCRIPT_ERR_PQ_SCHEME`), so it is valid in a block from the later of PQREADY's height and `pqFalconHeight`
+(`PQFeature::MULTISIG`). It counts as the script's one post-quantum check (`SCRIPT_ERR_PQ_COUNT`). A transaction with an
+input that uses it is refused by the mempool below the first-use height (`pq-multisig-not-yet`), and neither announced nor
+put in a template; on the fast testnet it is usable from 543,210.
+
+Not built (the forms): `TX_PQMULTISIG` in `Solver`, the `sqk…`/`tqk…`/`rqk…` address (`src/key_io.cpp`), the address index
+type, the value pool and the relay rules (`src/script/pqmultisig.h`); such an output is an unknown script outside the
+interpreter. The wallet has no multisig policies (`src/wallet/pqmultisig.h` is empty). Tests: `src/test/pq_multisig_tests.cpp`,
+`src/test/pq_forms_tests.cpp`, `src/test/pq_hooks_tests.cpp`, `src/test/pq_features_tests.cpp`.
 
 ### Bonsai
 
