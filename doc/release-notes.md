@@ -4,9 +4,15 @@ release-notes at release time)
 Notable changes
 ===============
 
-Next release (beta7), changes since 6.25.0-beta6
-------------------------------------------------
+Changes in 6.25.0-beta7 (ycash-dd tag `vault-params/v6.25.0-beta7`)
+-------------------------------------------------------------------
 
+This tag pairs with ycashd 6.25.0-beta7 on ycash6's PQREADY line (6.25.x, `upgrade/pqready`). This node
+line does not implement Yugen or Bonsai and carries the same Vault parameters and rules as ycash6. Mainnet
+and the normal testnet have no PQREADY or Vault height.
+
+- **The fast testnet's first-use height of the new features (`H_U`) is 543,210**, the same as ycash6 and
+  kogany. Below it this node accepts the new forms in blocks but refuses them in its mempool.
 - **`rpcversion` is 15. Update the clients too**: YecWallet, YEW and lightwalletd of 6.25.0-beta6 accept at most 14 and
   refuse this node's Yellowback.
 - `getblockchaininfo` has a new object `pqfeatures` on a network with a PQREADY height: which of shared signatures and Falcon
