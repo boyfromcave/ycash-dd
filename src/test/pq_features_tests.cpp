@@ -173,7 +173,7 @@ BOOST_FIXTURE_TEST_CASE(pq_features_getblockchaininfo_tip, TestingSetup)
     SelectParams(CBaseChainParams::MAIN);
 }
 
-// The fast testnet's first-use height, set at the 6.25.0-beta7 cut (the lead architect, 2026-12-26), the same as ycash6's:
+// The fast testnet's first-use height, set at the 6.25.0-beta7 cut (the lead architect, 2026-12-26), the same as the other node line's:
 // above 536,224 (R12), a valid schedule, and the peer minimum 270400 from the tip below it. No other public network has
 // one (testnet_params_tests pq_peer_minimum_by_height).
 BOOST_AUTO_TEST_CASE(pq_features_fast_testnet_use_height)

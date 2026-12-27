@@ -625,7 +625,7 @@ public:
         // coinbase protocol version, which a node of this release advertises here (and only here).
         consensus.nPQCoinbaseProtocolVersion = PQ_COINBASE_PROTOCOL_VERSION;
         // The beta7 post-quantum features: advertised at once, asked of peers from the tip below nPQFeaturesUseHeight
-        // (H_U). H_U 543,210 was set at the 6.25.0-beta7 cut (the lead architect, 2026-12-26), the same as ycash6's;
+        // (H_U). H_U 543,210 was set at the 6.25.0-beta7 cut (the lead architect, 2026-12-26), the same as the other node line's;
         // the release guard (qa/yellowback-release-heights.sh, R12) requires it above 536,224.
         consensus.nPQFeaturesUseHeight = 543210;
         consensus.nPQFeaturesProtocolVersion = PQ_FEATURES_PROTOCOL_VERSION;
